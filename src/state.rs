@@ -1,0 +1,132 @@
+//! What survives a restart: the cards and where he was. Stored outside the course repo,
+//! in `%USERPROFILE%\.pp-trainer\state.json` (or `PP_TRAINER_HOME`).
+
+use crate::schedule::Cards;
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub version: u32,
+    /// The course repo he last used, so `pp` works from any folder.
+    pub root: Option<PathBuf>,
+    /// Folder name of the example on screen when he quit.
+    pub current: Option<String>,
+    pub cards: Cards,
+}
+
+pub trait Store {
+    fn load(&self) -> State;
+    fn save(&self, state: &State) -> io::Result<()>;
+}
+
+/// `<home>/state.json`, written atomically. A broken file is kept as `state.json.broken`
+/// and the trainer starts fresh instead of refusing to open.
+pub struct JsonStore {
+    pub path: PathBuf,
+}
+
+impl JsonStore {
+    pub fn in_home(home: &Path) -> Self {
+        Self { path: home.join("state.json") }
+    }
+}
+
+impl Store for JsonStore {
+    fn load(&self) -> State {
+        let Ok(text) = std::fs::read_to_string(&self.path) else { return State::default() };
+        match serde_json::from_str(&text) {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = std::fs::rename(&self.path, self.path.with_extension("json.broken"));
+                State::default()
+            }
+        }
+    }
+
+    fn save(&self, state: &State) -> io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        let mut s = state.clone();
+        s.version = 1;
+        std::fs::write(&tmp, serde_json::to_string_pretty(&s).map_err(io::Error::other)?)?;
+        std::fs::rename(&tmp, &self.path)
+    }
+}
+
+/// `PP_TRAINER_HOME`, else `%USERPROFILE%\.pp-trainer`.
+pub fn home() -> PathBuf {
+    if let Some(h) = std::env::var_os("PP_TRAINER_HOME") {
+        return PathBuf::from(h);
+    }
+    let user = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_else(|| ".".into());
+    PathBuf::from(user).join(".pp-trainer")
+}
+
+#[cfg(test)]
+pub mod fake {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Default, Clone)]
+    pub struct MemStore {
+        pub saved: Rc<RefCell<Option<State>>>,
+        pub saves: Rc<RefCell<usize>>,
+    }
+
+    impl Store for MemStore {
+        fn load(&self) -> State {
+            self.saved.borrow().clone().unwrap_or_default()
+        }
+        fn save(&self, state: &State) -> io::Result<()> {
+            *self.saved.borrow_mut() = Some(state.clone());
+            *self.saves.borrow_mut() += 1;
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schedule::{Card, Grade, grade};
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pp-trainer-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn round_trips_through_json() {
+        let dir = tmp("rt");
+        let store = JsonStore::in_home(&dir);
+        assert_eq!(store.load(), State::default(), "missing file is a fresh start");
+        let mut s = State { current: Some("04.06i_x".into()), ..State::default() };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        s.cards.insert("04.06i_x".into(), grade(&Card::default(), Grade::Nochmal, today));
+        store.save(&s).unwrap();
+        let back = store.load();
+        assert_eq!(back.cards, s.cards);
+        assert_eq!(back.version, 1);
+        let text = std::fs::read_to_string(&store.path).unwrap();
+        assert!(text.contains("\"nochmal\"") && text.contains("2026-12-08"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn broken_file_is_kept_aside() {
+        let dir = tmp("broken");
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = JsonStore::in_home(&dir);
+        std::fs::write(&store.path, "{ not json").unwrap();
+        assert_eq!(store.load(), State::default());
+        assert!(dir.join("state.json.broken").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

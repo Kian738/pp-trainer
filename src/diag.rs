@@ -1,0 +1,90 @@
+//! gcc diagnostics: `F:\...\p.c:6:18: warning: overflow in conversion ... [-Woverflow]`.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diag {
+    pub kind: Kind,
+    pub line: usize,
+    pub col: usize,
+    pub message: String,
+    /// `-Woverflow`, when gcc names the flag.
+    pub flag: Option<String>,
+}
+
+/// Warnings and errors from gcc's stderr. Notes, context lines and caret lines are dropped;
+/// the trainer shows the code itself.
+pub fn parse(stderr: &str) -> Vec<Diag> {
+    let mut out = Vec::new();
+    for line in stderr.lines() {
+        let found = [(": fatal error: ", Kind::Error), (": error: ", Kind::Error), (": warning: ", Kind::Warning)]
+            .into_iter()
+            .find_map(|(tag, kind)| line.find(tag).map(|i| (i, tag, kind)));
+        let Some((i, tag, kind)) = found else { continue };
+        let Some((ln, col)) = position(&line[..i]) else { continue };
+        let mut message = line[i + tag.len()..].trim().to_string();
+        let mut flag = None;
+        if message.ends_with(']')
+            && let Some(open) = message.rfind(" [-")
+        {
+            flag = Some(message[open + 2..message.len() - 1].to_string());
+            message.truncate(open);
+        }
+        out.push(Diag { kind, line: ln, col, message, flag });
+    }
+    out
+}
+
+/// `<path>:<line>:<col>` at the end of `prefix`. The path may itself contain `:` (drive letters).
+fn position(prefix: &str) -> Option<(usize, usize)> {
+    let mut parts = prefix.rsplitn(3, ':');
+    let col = parts.next()?.parse().ok()?;
+    let line = parts.next()?.parse().ok()?;
+    parts.next()?;
+    Some((line, col))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Captured from gcc 13.2 on the course examples.
+    const WARN: &str = "F:\\Coding\\Programmierpraktikum\\04.06i_integer_promotion\\p.c: In function 'main':
+F:\\Coding\\Programmierpraktikum\\04.06i_integer_promotion\\p.c:6:18: warning: overflow in conversion from 'int' to 'char' changes value from '255' to '-1' [-Woverflow]
+    6 |         char b = 0xff;
+      |                  ^~~~
+";
+    const ERR: &str = "05.06i_uint16/p.c: In function 'main':
+05.06i_uint16/p.c:8:9: error: 'a' undeclared (first use in this function)
+    8 |         a = a + a;
+      |         ^
+05.06i_uint16/p.c:8:9: note: each undeclared identifier is reported only once for each function it appears in
+";
+
+    #[test]
+    fn parses_a_warning_with_a_drive_letter() {
+        let d = parse(WARN);
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].kind, d[0].line, d[0].col), (Kind::Warning, 6, 18));
+        assert_eq!(d[0].message, "overflow in conversion from 'int' to 'char' changes value from '255' to '-1'");
+        assert_eq!(d[0].flag.as_deref(), Some("-Woverflow"));
+    }
+
+    #[test]
+    fn parses_errors_and_drops_notes() {
+        let d = parse(ERR);
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].kind, d[0].line), (Kind::Error, 8));
+        assert_eq!(d[0].flag, None);
+    }
+
+    #[test]
+    fn ignores_linker_and_other_noise() {
+        assert!(parse("collect2.exe: error: ld returned 1 exit status\n").is_empty());
+        assert!(parse("").is_empty());
+    }
+}
