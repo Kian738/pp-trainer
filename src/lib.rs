@@ -22,3 +22,4 @@ pub mod state;
 pub mod term;
 pub mod ui;
 pub mod watch;
+pub mod write_task;

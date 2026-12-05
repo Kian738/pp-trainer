@@ -166,7 +166,7 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     };
     let enter = |text: String| vec![Span::styled("Enter", key), Span::raw(format!(": {text}"))];
     match app.phase {
-        Phase::Predict if app.enter_edits() => put(f, enter("im Editor ergänzen".into()), Some(Key::Enter), hits),
+        Phase::Predict if app.enter_edits() => put(f, enter("im Editor öffnen".into()), Some(Key::Enter), hits),
         Phase::Predict => put(f, enter("ausführen".into()), Some(Key::Enter), hits),
         Phase::Running => put(f, vec![Span::styled("läuft …", dim())], None, hits),
         Phase::Result => {
@@ -174,6 +174,7 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
             put(f, vec![Span::styled("← nochmal", key)], Some(Key::Left), hits);
             put(f, vec![Span::styled("gewusst →", key)], Some(Key::Right), hits);
             let next = app.next_unrun().and_then(|i| app.current().map(|e| e.files[i].clone()));
+            let last = next.is_none();
             let what = match next {
                 Some(file) => format!("weiter mit {file}"),
                 None => match app.suggested() {
@@ -181,7 +182,12 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
                     Grade::Gewusst => "gewusst".into(),
                 },
             };
-            put(f, enter(what), Some(Key::Enter), hits);
+            // The suggested "gewusst" is green, like the stimmt verdict.
+            let mut spans = enter(what);
+            if last && app.suggested() == Grade::Gewusst {
+                spans[1] = Span::styled(spans[1].content.to_string(), Style::default().fg(Color::Green));
+            }
+            put(f, spans, Some(Key::Enter), hits);
         }
         Phase::Done => put(f, vec![Span::styled("Esc", key), Span::raw("  beenden")], Some(Key::Quit), hits),
     }
@@ -197,7 +203,9 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
 }
 
 const HELP: &[(&str, &str)] = &[
-    ("Enter", "ausführen · im Editor ergänzen · Vorschlag"),
+    ("Vorhersagen", "denken oder tippen, dann Enter"),
+    ("Schreiben", "in VS Code schreiben, dann speichern"),
+    ("Enter", "ausführen · im Editor öffnen · Vorschlag"),
     ("← / n", "nochmal (kommt nach 3, 10, 30 Tagen)"),
     ("→ / g", "gewusst"),
     ("Tab", "nächste Datei im Ordner"),

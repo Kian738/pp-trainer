@@ -58,14 +58,14 @@ impl App {
     /// The file in the editor, at the gap if it has one.
     fn edit(&self) -> Vec<Effect> {
         match self.current_path() {
-            Some(path) => vec![Effect::Edit { path, line: catalog::gap_line(&self.code).unwrap_or(1) }],
+            Some(path) => vec![Effect::Edit { path, line: write_task::edit_line(&self.code) }],
             None => vec![],
         }
     }
 
-    /// Is Enter on this screen "go and fill the gap" rather than "run"?
+    /// Is Enter on this screen "open the editor" (a write task) rather than "run"?
     pub fn enter_edits(&self) -> bool {
-        self.phase == Phase::Predict && catalog::is_gap(&self.code)
+        self.phase == Phase::Predict && self.is_write()
     }
 
     fn on_phase_key(&mut self, key: Key) -> Vec<Effect> {
@@ -78,13 +78,13 @@ impl App {
                     Some(f) => self.select_file(f),
                     None => self.grade(self.suggested()),
                 },
-                // Typing again starts a new prediction for an experiment.
-                Key::Char(c) => {
+                // Typing again starts a new prediction for an experiment (not for a write task).
+                Key::Char(c) if !self.is_write() => {
                     self.input.clear();
                     self.input.insert(c);
                     self.phase = Phase::Predict;
                 }
-                Key::Backspace | Key::DeleteWord => {
+                Key::Backspace | Key::DeleteWord if !self.is_write() => {
                     self.phase = Phase::Predict;
                     self.input.end();
                 }
@@ -100,6 +100,8 @@ impl App {
             Phase::Predict => match key {
                 Key::Enter if self.enter_edits() => return self.edit(),
                 Key::Enter => return self.run(false),
+                // A write task has no prediction field: he writes in the editor.
+                _ if self.is_write() => {}
                 Key::Char(c) => self.input.insert(c),
                 Key::Backspace => self.input.backspace(),
                 Key::DeleteWord => self.input.delete_word(),

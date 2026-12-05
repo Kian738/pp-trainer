@@ -22,6 +22,7 @@ several files (`04.05d_command_chaining`) are walked file by file with Tab.
 | --- | --- |
 | type | the prediction (optional: thinking is enough) |
 | Enter | compile and run · next file · take the suggested grade |
+| Enter on a write task | open the editor at the line to write (*Schreiben*); saving runs it and checks against the `// soll:` output |
 | ← / n | nochmal: comes back after 3 days, then 10, then 30 |
 | → / g | gewusst: done |
 | Bild↑ / Bild↓ | previous / next example |

@@ -7,6 +7,7 @@ use crate::app::{App, FileResult};
 use crate::compare::{Comparison, Verdict};
 use crate::content::Content;
 use crate::diag::{Diag, Kind};
+use crate::write_task::{self, Check};
 use crate::exec::{Outcome, Ran, TIMEOUT};
 use crate::present::{self, crash_text, omitted_note, reads_stdin, strip_paths, visible_controls};
 use ratatui::style::{Color, Modifier, Style};
@@ -21,6 +22,10 @@ fn red() -> Style {
 
 fn yellow() -> Style {
     Style::default().fg(Color::Yellow)
+}
+
+fn green_bold() -> Style {
+    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
 }
 
 /// Everything below the panel's top, wrapped to `width`.
@@ -63,15 +68,32 @@ fn body(lines: &mut Vec<Line<'static>>, app: &App, r: &FileResult) {
     if !run.stderr.trim().is_empty() {
         lines.extend(run.stderr.lines().map(|l| Line::from(Span::styled(visible_controls(&strip_paths(l)), red()))));
     }
+    if app.is_write() {
+        write_verdict(lines, app.reference().as_deref(), &run.stdout);
+    }
     if let Some(c) = &r.comparison {
         let verdict = match c.verdict() {
-            Verdict::Exact => Span::styled("stimmt", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+            Verdict::Exact => Span::styled("stimmt", green_bold()),
+            v @ Verdict::Differs(_) => Span::styled(v.text(), red()),
             v => Span::styled(v.text(), yellow()),
         };
         section(lines, "Deine Vorhersage", Some(verdict));
         lines.push(Line::from(prediction_spans(&r.prediction, &c.predicted)));
     }
     warnings(lines, &o.diags);
+}
+
+/// A write task against its reference: `✓ stimmt` in green, or the reference and the first line
+/// that differs. Without a reference nothing is added: he grades the output himself.
+fn write_verdict(lines: &mut Vec<Line<'static>>, reference: Option<&str>, stdout: &str) {
+    match write_task::check(reference, stdout) {
+        Check::NoReference => {}
+        Check::Match => section(lines, "Vergleich", Some(Span::styled("✓ stimmt", green_bold()))),
+        Check::Differs { line, want } => {
+            section(lines, "Erwartet", Some(Span::styled(format!("Zeile {line} anders"), red())));
+            lines.extend(want.lines().map(|l| Line::from(visible_controls(l))));
+        }
+    }
 }
 
 fn failed_build(lines: &mut Vec<Line<'static>>, o: &Outcome) {

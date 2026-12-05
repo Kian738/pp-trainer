@@ -8,6 +8,7 @@ use crate::input::LineInput;
 use crate::schedule::{self, Grade};
 use crate::session::{self, Marker, MarkerSink};
 use crate::state::{State, Store};
+use crate::write_task;
 use chrono::NaiveDate;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -258,6 +259,18 @@ impl App {
 
     pub fn result(&self) -> Option<&FileResult> {
         self.file_name().and_then(|f| self.results.get(f))
+    }
+
+    /// He writes code here (gap, `soll:` or a task that asks for code) instead of predicting.
+    pub fn is_write(&self) -> bool {
+        write_task::is_write_task(&self.code, self.content.as_ref().map_or("", |c| c.task.as_str()))
+    }
+
+    /// What the output of the current file must be, if the material says so.
+    pub fn reference(&self) -> Option<String> {
+        let file = self.file_name()?;
+        let expected = self.content.as_ref().and_then(|c| c.expected.get(file)).map(String::as_str);
+        write_task::reference(&self.code, expected)
     }
 
     /// The course folder's file for the example on screen.

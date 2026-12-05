@@ -51,8 +51,15 @@ pub struct Task {
     pub text_len: usize,
 }
 
-/// Source, task and figures. `rows` is the height of the area, which no figure may exceed.
-pub fn build(app: &App, gallery: &mut Gallery, width: usize, rows: usize) -> Task {
+/// Rows a figure may take in a right panel `inner_h` rows high: the panel minus two. Zero when
+/// the panel is too short for any image; then the caption alone is shown.
+pub fn figure_max_rows(inner_h: usize) -> u16 {
+    inner_h.saturating_sub(2).min(u16::MAX as usize) as u16
+}
+
+/// Source, task and figures. `panel_h` is the height of the whole right panel, not of the part
+/// the task scrolls in: a figure is fitted to the panel and scrolled into view.
+pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> Task {
     let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), text_len: 0 };
     let Some(c) = &app.content else {
         if let Some(file) = &app.content_error {
@@ -80,7 +87,7 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, rows: usize) -> Tas
         t.paras = paragraph_starts(&t.lines);
         return t;
     }
-    let max_rows = rows.saturating_sub(2).min(u16::MAX as usize) as u16;
+    let max_rows = figure_max_rows(panel_h);
     for (i, fig) in c.figures.iter().enumerate() {
         let name = if n == 1 { "Abbildung".to_string() } else { format!("Abbildung {}/{n}", i + 1) };
         let mut caption = vec![name];
@@ -91,7 +98,7 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, rows: usize) -> Tas
             caption.push(fig.caption.trim().to_string());
         }
         let path = app.figure_path(i);
-        let size = path.as_ref().filter(|_| max_rows >= 3).and_then(|p| gallery.size(p, (width.min(u16::MAX as usize) as u16, max_rows)));
+        let size = path.as_ref().filter(|_| max_rows >= 1).and_then(|p| gallery.size(p, (width.min(u16::MAX as usize) as u16, max_rows)));
         let start = t.lines.len();
         match (size, path) {
             (Some((cols, rows)), Some(path)) => {
@@ -139,6 +146,17 @@ mod tests {
         assert_eq!(source_line(&c).unwrap(), "S. 95");
         c.page = 0;
         assert_eq!(source_line(&c), None);
+    }
+
+    /// Regression: a VS Code panel (10–15 rows, or a narrow window where the panel goes under
+    /// the code) left fewer than three rows for the figure, which then read "nicht darstellbar".
+    #[test]
+    fn short_panels_still_get_a_figure_height() {
+        assert_eq!(figure_max_rows(15), 13);
+        assert_eq!(figure_max_rows(5), 3);
+        assert_eq!(figure_max_rows(3), 1);
+        assert_eq!(figure_max_rows(2), 0, "too short for any image: caption only");
+        assert_eq!(figure_max_rows(0), 0);
     }
 
     #[test]

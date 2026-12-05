@@ -1,16 +1,21 @@
 //! The right-hand panel. Before the run: the task, scrolled from its bottom, above a fixed
-//! block with the question and the field. After it: the result, scrolled from its top.
+//! block with the mode and, for a prediction, the field. After the run: the result, scrolled
+//! from its top.
 
 use super::{ACCENT, bold, dim, relative, result, task};
 use crate::app::{App, Phase};
-use crate::catalog::is_gap;
-use crate::figures::Gallery;
+use crate::figures::{Gallery, visible_band};
 use crate::schedule;
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph};
+
+/// The colour of the write mode word (predictions use ACCENT).
+pub const WRITE: Color = Color::Magenta;
+
+const WRITE_HINT: &str = "Schreiben: ergänze den Code in VS Code – Speichern prüft.";
 
 fn block() -> Block<'static> {
     Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(dim()).padding(Padding::horizontal(1))
@@ -49,21 +54,28 @@ fn show_result(f: &mut Frame, app: &App, r: &crate::app::FileResult, file: &str,
     }
 }
 
-/// The question block at the bottom never moves; the task fills what is above it.
+/// The fixed block at the bottom never moves; the task fills what is above it. A prediction
+/// has the field there; a write task has its one hint line.
 fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, inner: Rect) {
     let width = inner.width as usize;
-    let mut fixed: Vec<Line> = vec![Line::from(Span::styled("Was gibt es aus?", bold()))];
-    if is_gap(&app.code) {
-        let hint = "Hier fehlt Code: im Editor ergänzen und speichern, dann läuft es von selbst.";
-        fixed.extend(task::wrap(hint, width, Style::default().fg(Color::Yellow)));
+    let write = app.is_write();
+    let mut fixed: Vec<Line> = Vec::new();
+    if write {
+        fixed.extend(task::wrap(WRITE_HINT, width, bold().fg(WRITE)));
+    } else {
+        fixed.push(Line::from(vec![Span::styled("Vorhersagen", bold().fg(ACCENT)), Span::styled(" · Was gibt es aus?", bold())]));
     }
     fixed.push(Line::default());
-    let field_row = fixed.len();
-    let text_width = inner.width.saturating_sub(2) as usize;
-    let (shown, cursor_x) = visible(&app.input.text, app.input.cursor, text_width);
-    fixed.push(Line::from(vec![Span::styled("› ", bold().fg(ACCENT)), Span::raw(shown)]));
-    if app.input.text.is_empty() {
-        fixed.push(Line::from(Span::styled("Tippen oder nur denken.", dim())));
+    // Row and column of the cursor in the field, when there is one.
+    let mut cursor = None;
+    if !write {
+        let text_width = inner.width.saturating_sub(2) as usize;
+        let (shown, cursor_x) = visible(&app.input.text, app.input.cursor, text_width);
+        cursor = Some((fixed.len(), cursor_x));
+        fixed.push(Line::from(vec![Span::styled("› ", bold().fg(ACCENT)), Span::raw(shown)]));
+        if app.input.text.is_empty() {
+            fixed.push(Line::from(Span::styled("Tippen oder nur denken.", dim())));
+        }
     }
     if app.phase == Phase::Running {
         fixed.push(Line::default());
@@ -78,18 +90,23 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, inner: Rect) {
     let top = Rect { height: inner.height - fixed_h, ..inner };
     f.render_widget(Paragraph::new(fixed), bottom);
     if top.height > 0 {
-        scrolled_task(f, app, gallery, top);
+        scrolled_task(f, app, gallery, top, inner.height as usize);
     }
-    if app.phase != Phase::Running && !app.help && (field_row as u16) < fixed_h {
-        f.set_cursor_position(Position { x: inner.x + 2 + cursor_x as u16, y: bottom.y + field_row as u16 });
+    if let Some((row, x)) = cursor
+        && app.phase != Phase::Running
+        && !app.help
+        && (row as u16) < fixed_h
+    {
+        f.set_cursor_position(Position { x: inner.x + 2 + x as u16, y: bottom.y + row as u16 });
     }
 }
 
 /// The task area: bottom-anchored. `task_off` counts lines hidden below; `None` is the end of
 /// the text. A dim `↑ N Absätze davor` takes the top row while something is hidden above.
-fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) {
+/// `panel_h` is the height of the whole panel, which the figures are fitted to.
+fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, panel_h: usize) {
     let h = area.height as usize;
-    let t = task::build(app, gallery, area.width as usize, h);
+    let t = task::build(app, gallery, area.width as usize, panel_h);
     let len = t.lines.len();
     let task_max = len.saturating_sub(h);
     let text_end_off = len - t.text_len;
@@ -115,12 +132,12 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) {
         let text = format!("↑ {n} {} davor", if n == 1 { "Absatz" } else { "Absätze" });
         f.render_widget(Paragraph::new(Line::from(Span::styled(text, dim()))), Rect { height: 1, ..area });
     }
+    // A figure is drawn from the rows of it that are on screen, however little that is.
     for s in &t.slots {
-        let first = s.start + 1;
-        if first >= start && first + s.rows as usize <= end {
-            let r = Rect { x: area.x, y: body_y + (first - start) as u16, width: s.cols, height: s.rows };
-            gallery.draw(f, &s.path, r);
-        }
+        // The image starts one line below its caption.
+        let Some((first, rows, at)) = visible_band(s.start + 1, s.rows as usize, start, end) else { continue };
+        let r = Rect { x: area.x, y: body_y + at as u16, width: s.cols, height: rows };
+        gallery.draw_band(f, &s.path, r, first, s.rows);
     }
 }
 

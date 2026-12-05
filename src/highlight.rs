@@ -148,6 +148,21 @@ mod tests {
     }
 
     #[test]
+    fn char_literals_with_escaped_quotes_stay_whole() {
+        let k = kinds(r#"char q = '\''; char d = '"';"#);
+        assert!(k.contains(&(Tok::Str, r"'\''".into())), "{k:?}");
+        assert!(k.contains(&(Tok::Str, "'\"'".into())), "a double quote inside a char literal: {k:?}");
+        assert!(k.contains(&(Tok::Type, "char".into())));
+    }
+
+    #[test]
+    fn line_comments_win_over_code_before_them() {
+        let k = kinds("x = 1; // printf(\"a\"); /* b */");
+        assert_eq!(k.last().unwrap(), &(Tok::Comment, "// printf(\"a\"); /* b */".into()));
+        assert!(!k.iter().any(|(t, s)| *t == Tok::Str && s.contains('a')), "no string inside a comment: {k:?}");
+    }
+
+    #[test]
     fn unterminated_string_does_not_panic() {
         let k = kinds("\"abc\\");
         assert_eq!(k[0].0, Tok::Str);

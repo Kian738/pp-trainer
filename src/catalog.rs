@@ -79,8 +79,22 @@ pub fn main_is_empty(code: &str) -> bool {
     empty_main_brace(code).is_some()
 }
 
+/// 1-based line where the body of `main` starts: the line after its `{` (or the `{` line itself
+/// when code follows the brace there). `None` without a `main` function.
+pub fn main_body_line(code: &str) -> Option<usize> {
+    let (brace, _) = main_brace(code)?;
+    let line = code[..brace].matches('\n').count() + 1;
+    let rest = code[brace + 1..].lines().next().unwrap_or("");
+    Some(if rest.trim().is_empty() { line + 1 } else { line })
+}
+
 /// Byte index of the `{` of an empty `main`.
 fn empty_main_brace(code: &str) -> Option<usize> {
+    main_brace(code).filter(|&(_, empty)| empty).map(|(i, _)| i)
+}
+
+/// Byte index of the `{` of the first `main` with a body, and whether that body is empty.
+fn main_brace(code: &str) -> Option<(usize, bool)> {
     let b = code.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut from = 0;
@@ -97,7 +111,7 @@ fn empty_main_brace(code: &str) -> Option<usize> {
         let Some(close) = code[i..].find(')') else { continue };
         let j = skip_blank(b, i + close + 1);
         if b.get(j) == Some(&b'{') {
-            return (b.get(skip_blank(b, j + 1)) == Some(&b'}')).then_some(j);
+            return Some((j, b.get(skip_blank(b, j + 1)) == Some(&b'}')));
         }
     }
     None

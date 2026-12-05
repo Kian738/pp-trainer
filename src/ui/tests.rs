@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::{App, Effect, Key};
+use crate::app::{App, Change, Effect, Key};
 use crate::catalog::fake::FakeSource;
 use crate::content::Content;
 use crate::content::fake::MemContent;
@@ -82,7 +82,7 @@ fn wants(s: &str, list: &[&str]) {
 fn predict_screen() {
     let a = app();
     let (s, hits) = render(&a, 120, 24);
-    wants(&s, &["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Was gibt es aus?", "Tippen oder nur denken.", "Enter: ausführen", "F1 Hilfe", "char b = 0xff;"]);
+    wants(&s, &["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Vorhersagen", "Was gibt es aus?", "Tippen oder nur denken.", "Enter: ausführen", "F1 Hilfe", "char b = 0xff;", "Code · nur lesen · Strg+E öffnet in VS Code"]);
     assert!(hits.buttons.iter().any(|(_, k)| *k == Key::Enter));
 }
 
@@ -121,8 +121,8 @@ fn gap_examples_say_so() {
     let mut a = app();
     a.on_key(Key::PageDown);
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["Hier fehlt Code", "Enter: im Editor ergänzen"]);
-    assert!(!s.contains("Enter: ausführen"));
+    wants(&s, &["Schreiben: ergänze den Code", "Enter: im Editor öffnen"]);
+    assert!(!s.contains("Enter: ausführen") && !s.contains("Was gibt es aus?"));
 }
 
 #[test]
@@ -356,7 +356,52 @@ fn an_empty_main_shows_the_gap_hint_instead_of_a_bare_question() {
     let src = FakeSource::with(&[("04.07a_x", "p.c", "#include <stdio.h>\n\nint main(void)\n{\n    // hier schreiben\n}\n")]);
     let a = app_on(src, MemContent::default());
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["Was gibt es aus?", "Hier fehlt Code"]);
+    wants(&s, &["Schreiben: ergänze den Code", "Code · nur lesen"]);
+    assert!(!s.contains("Was gibt es aus?"), "a gap is written, not predicted");
+}
+
+const PI_SRC: &str = "#include <stdio.h>\n\nint main()\n{\n\n\tprintf(\"pi: %.15lf\\n\", pi); // soll: pi: 3.141592653589793\n}";
+
+fn pi_app() -> App {
+    let content = MemContent::default();
+    let task = "Die Konstante entspricht der Bitkombination 0x400921fb54442d18.\n\nc) Geben Sie den Code an, mit dem Sie die Variable pi definieren.";
+    content.put("05.06l_pi", "/x", Content { task: task.into(), ..Content::default() });
+    app_on(FakeSource::with(&[("05.06l_pi", "p.c", PI_SRC)]), content)
+}
+
+/// Regression: a write task used to ask "Was gibt es aus?" and take a prediction. Enter opens
+/// the editor at the `soll:` line, typing does nothing, and a save is checked against `soll:`.
+#[test]
+fn a_write_task_opens_the_editor_and_checks_the_soll_output() {
+    let mut a = pi_app();
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Schreiben: ergänze den Code", "Enter: im Editor öffnen", "Geben Sie den Code an"]);
+    assert!(!s.contains("Was gibt es aus?"), "{s}");
+    let fx = a.on_key(Key::Enter);
+    assert!(fx.iter().any(|e| matches!(e, Effect::Edit { line: 6, .. })), "{fx:?}");
+    a.on_key(Key::Char('x'));
+    assert!(a.input.text.is_empty(), "no prediction field for a write task");
+
+    let save = Change { dir: "05.06l_pi".into(), file: "p.c".into() };
+    let job = |fx: Vec<Effect>| {
+        fx.into_iter()
+            .find_map(|e| match e {
+                Effect::Run(j) => Some(j),
+                _ => None,
+            })
+            .expect("saving runs the file")
+    };
+    let j = job(a.on_changes(std::slice::from_ref(&save), false));
+    a.on_outcome(&j, Outcome { run: Some(ran("pi: 3.141592653589793\n")), ..Outcome::default() });
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["✓ stimmt", "Ausgabe"]);
+    assert_eq!(a.suggested(), crate::schedule::Grade::Gewusst);
+
+    let j = job(a.on_changes(std::slice::from_ref(&save), false));
+    a.on_outcome(&j, Outcome { run: Some(ran("pi: 3.14\n")), ..Outcome::default() });
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Zeile 1 anders", "Erwartet", "pi: 3.141592653589793"]);
+    assert_eq!(a.suggested(), crate::schedule::Grade::Nochmal);
 }
 
 #[test]

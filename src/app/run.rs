@@ -58,8 +58,22 @@ impl App {
 
     /// What Enter does on the result: gewusst unless his typed prediction was off.
     pub fn suggested(&self) -> Grade {
+        if self.is_write() {
+            return self.write_suggested();
+        }
         match self.result().and_then(|r| r.comparison.as_ref()) {
             Some(c) if !c.exact() => Grade::Nochmal,
+            _ => Grade::Gewusst,
+        }
+    }
+
+    /// Write task: gewusst when the output matches the reference (or there is none to check
+    /// against); nochmal when it differs or does not compile.
+    fn write_suggested(&self) -> Grade {
+        let Some(r) = self.result() else { return Grade::Gewusst };
+        let Some(run) = r.outcome.run.as_ref().filter(|_| r.outcome.compiled()) else { return Grade::Nochmal };
+        match write_task::check(self.reference().as_deref(), &run.stdout) {
+            write_task::Check::Differs { .. } => Grade::Nochmal,
             _ => Grade::Gewusst,
         }
     }

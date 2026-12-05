@@ -66,10 +66,15 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines).block(block).scroll((scroll, 0)), area);
 }
 
-/// ` p.c ` for one file; ` p1.c · p2.c · … ` with the current one bold and a dot on files that ran.
+/// The pane says it is read-only and how to change it, then the files: ` p.c ` for one file;
+/// ` p1.c · p2.c · … ` with the current one bold and a dot on files that ran.
 fn file_tabs(app: &App) -> Line<'static> {
     let Some(e) = app.current() else { return Line::default() };
-    let mut spans = vec![Span::raw(" ")];
+    let mut spans = vec![
+        Span::raw(" "),
+        Span::styled("Code · nur lesen · Strg+E öffnet in VS Code", bold()),
+        Span::raw("   "),
+    ];
     for (i, f) in e.files.iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled("  ", dim()));
