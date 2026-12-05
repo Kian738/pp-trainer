@@ -15,6 +15,8 @@ pub struct State {
     /// Folder name of the example on screen when he quit.
     pub current: Option<String>,
     pub cards: Cards,
+    /// The "start pp in VS Code's terminal" tip was shown once.
+    pub vscode_tip: bool,
 }
 
 pub trait Store {

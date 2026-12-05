@@ -50,8 +50,71 @@ pub fn scan(src: &dyn Source) -> io::Result<Vec<Example>> {
 /// True when the source asks him to write code (a gap) rather than to read it:
 /// `ToDo: Hier Hex-Werte einfügen`, `// Definition von a und b hier angeben`.
 pub fn is_gap(code: &str) -> bool {
-    let lower = code.to_lowercase();
-    lower.contains("todo") || lower.contains("hier angeben") || lower.contains("hier einfügen")
+    marker_line(code).is_some() || main_is_empty(code)
+}
+
+/// 1-based line of the first gap marker (`ToDo`, `hier angeben`, `hier einfügen`).
+fn marker_line(code: &str) -> Option<usize> {
+    code.lines().position(|l| {
+        let lower = l.to_lowercase();
+        lower.contains("todo") || lower.contains("hier angeben") || lower.contains("hier einfügen")
+    }).map(|i| i + 1)
+}
+
+/// The line to put the cursor on when he has to fill a gap: the marker, else the line after
+/// the `{` of an empty `main` (the same line when `{}` sits on one line).
+pub fn gap_line(code: &str) -> Option<usize> {
+    if let Some(n) = marker_line(code) {
+        return Some(n);
+    }
+    let brace = empty_main_brace(code)?;
+    let line = code[..brace].matches('\n').count() + 1;
+    let has_next = code[brace..].contains('\n');
+    let same_line_close = code[brace..].lines().next().is_some_and(|l| l.contains('}'));
+    Some(if has_next && !same_line_close { line + 1 } else { line })
+}
+
+/// `int main(void) { }`, also with only comments or blank lines inside: he writes the body.
+pub fn main_is_empty(code: &str) -> bool {
+    empty_main_brace(code).is_some()
+}
+
+/// Byte index of the `{` of an empty `main`.
+fn empty_main_brace(code: &str) -> Option<usize> {
+    let b = code.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut from = 0;
+    while let Some(at) = code[from..].find("main") {
+        let (start, end) = (from + at, from + at + 4);
+        from = end;
+        if (start > 0 && ident(b[start - 1])) || b.get(end).is_some_and(|&c| ident(c)) {
+            continue;
+        }
+        let i = skip_blank(b, end);
+        if b.get(i) != Some(&b'(') {
+            continue;
+        }
+        let Some(close) = code[i..].find(')') else { continue };
+        let j = skip_blank(b, i + close + 1);
+        if b.get(j) == Some(&b'{') {
+            return (b.get(skip_blank(b, j + 1)) == Some(&b'}')).then_some(j);
+        }
+    }
+    None
+}
+
+/// Index of the next byte that is not whitespace or inside a comment.
+fn skip_blank(b: &[u8], mut i: usize) -> usize {
+    loop {
+        match (b.get(i), b.get(i + 1)) {
+            (Some(c), _) if c.is_ascii_whitespace() => i += 1,
+            (Some(b'/'), Some(b'/')) => i += b[i..].iter().position(|&c| c == b'\n').unwrap_or(b.len() - i),
+            (Some(b'/'), Some(b'*')) => {
+                i += b[i + 2..].windows(2).position(|w| w == b"*/").map_or(b.len() - i, |p| p + 4)
+            }
+            _ => return i,
+        }
+    }
 }
 
 /// The real repository on disk.
@@ -122,6 +185,9 @@ pub mod fake {
             }
             s
         }
+        pub fn remove_dir(&self, dir: &str) {
+            self.files.borrow_mut().retain(|k, _| k.0 != dir);
+        }
         pub fn put(&self, dir: &str, file: &str, content: &str) {
             self.files.borrow_mut().insert((dir.into(), file.into()), content.into());
         }
@@ -179,5 +245,20 @@ mod tests {
         assert!(is_gap(r#"printf("ß: %s\n", "ToDo: Hier Hex-Werte einfügen");"#));
         assert!(is_gap("// Definition von a und b hier angeben"));
         assert!(!is_gap("printf(\"Hallo\\n\");"));
+    }
+}
+
+#[cfg(test)]
+mod gap_tests {
+    use super::*;
+
+    #[test]
+    fn the_gap_line_is_the_marker_or_the_empty_main_body() {
+        assert_eq!(gap_line("#include <stdio.h>\n// ToDo: x\nint main(void) {\n}\n"), Some(2), "marker first");
+        assert_eq!(gap_line("#include <stdio.h>\n\nint main(void) {\n}\n"), Some(4), "line after the brace");
+        assert_eq!(gap_line("int main(void) {\n    // hier\n}\n"), Some(2));
+        assert_eq!(gap_line("int main(void) { }\n"), Some(1), "one-liner");
+        assert_eq!(gap_line("int main(void){return 0;}"), None);
+        assert!(is_gap("int main(void) {}") && !is_gap("int main(void){return 0;}"));
     }
 }

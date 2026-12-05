@@ -1,0 +1,372 @@
+//! The trainer's state machine: keys and file changes in, effects out. No terminal, no threads.
+
+use crate::catalog::{self, Example, Source};
+use crate::compare::{Comparison, compare};
+use crate::content::{Content, ContentSource};
+use crate::exec::Outcome;
+use crate::input::LineInput;
+use crate::schedule::{self, Grade};
+use crate::session::{self, Marker, MarkerSink};
+use crate::state::{State, Store};
+use chrono::NaiveDate;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Keys after the terminal layer mapped them (see `main.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Enter,
+    Backspace,
+    /// Ctrl+Backspace or Ctrl+W.
+    DeleteWord,
+    Delete,
+    Left,
+    Right,
+    WordLeft,
+    WordRight,
+    Home,
+    End,
+    /// Scroll the right panel by a line (↑ ↓, wheel over the panel).
+    Up,
+    Down,
+    /// Scroll the right panel by a page (Shift+↑ ↓).
+    PanelPageUp,
+    PanelPageDown,
+    /// Scroll the code (Alt+↑ ↓, wheel over the code).
+    CodeUp,
+    CodeDown,
+    /// Previous and next example.
+    PageUp,
+    PageDown,
+    Tab,
+    BackTab,
+    /// Ctrl+U.
+    ClearLine,
+    /// Ctrl+E: open the file in the editor.
+    Open,
+    /// F2: jump to the next figure of the task.
+    Figure,
+    /// Shift+F2: open the current figure in full size.
+    OpenFigure,
+    /// F1.
+    Help,
+    /// Esc or Ctrl+C.
+    Quit,
+}
+
+/// Work for the shell around the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    Run(Job),
+    /// Compile in the background, never run: the file is on screen or next.
+    Prebuild(Job),
+    /// Open a source file in the editor at a line (1-based).
+    Edit { path: PathBuf, line: usize },
+    /// Open a figure in the system's viewer.
+    Open(PathBuf),
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Job {
+    /// Every run gets its own number; an outcome counts only while its number is pending.
+    /// Prebuilds carry 0.
+    pub id: u64,
+    pub example: String,
+    pub file: String,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// "Was gibt es aus?" with the prediction field.
+    Predict,
+    Running,
+    Result,
+    /// Nothing new and nothing due.
+    Done,
+}
+
+/// A saved `.c` file, as the watcher reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub dir: String,
+    pub file: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileResult {
+    pub outcome: Outcome,
+    pub prediction: String,
+    pub comparison: Option<Comparison>,
+    /// Started by saving the file, not by Enter.
+    pub from_save: bool,
+}
+
+/// A run that has not answered yet. The prediction is taken when the run starts, so what he
+/// typed afterwards (or the next example) cannot change what this result is compared to.
+#[derive(Debug, Clone)]
+struct Pending {
+    job: Job,
+    from_save: bool,
+    prediction: String,
+}
+
+/// What the last frame measured; the scroll keys need it. Written by `ui::draw`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Metrics {
+    /// Largest `task_off` (lines hidden above when scrolled to the top).
+    pub task_max: usize,
+    /// `task_off` that shows the end of the task text (figures come after it).
+    pub text_end_off: usize,
+    /// Largest `result_off`.
+    pub result_max: usize,
+    /// Rows of the right panel, for a page.
+    pub page: usize,
+    /// `task_off` that puts each figure at the top of the task area.
+    pub figures: Vec<usize>,
+    /// Largest code scroll, once the code pane has been drawn.
+    pub code_max: Option<usize>,
+}
+
+pub struct App {
+    pub examples: Vec<Example>,
+    pub state: State,
+    pub idx: usize,
+    /// Index into the current example's files.
+    pub file: usize,
+    pub code: String,
+    pub input: LineInput,
+    pub phase: Phase,
+    /// Results for the current example, by file name.
+    pub results: BTreeMap<String, FileResult>,
+    /// First visible code line.
+    pub scroll: usize,
+    /// Task area: lines scrolled up from the bottom; `None` shows the end of the task text.
+    pub task_off: Option<usize>,
+    /// Result panel: lines scrolled down from the top.
+    pub result_off: usize,
+    pub metrics: RefCell<Metrics>,
+    pub help: bool,
+    /// Green, in the title: "p.c gespeichert". Gone with the next key.
+    pub notice: Option<String>,
+    /// Dim, in the footer: "Anfang", "keine Abbildung". Gone with the next key.
+    pub hint: Option<String>,
+    /// Red, in the question block: the worker died.
+    pub error: Option<String>,
+    /// Example folders that appeared while he was working and that he has not been shown.
+    pub pending_new: Vec<String>,
+    /// A content file of the current example that does not parse.
+    pub content_error: Option<String>,
+    /// The terminal draws images (Sixel, Kitty or iTerm2).
+    pub graphics: bool,
+    pub today: NaiveDate,
+    pub marker: Marker,
+    /// Course material for the current example, if there is any.
+    pub content: Option<Content>,
+    /// Runs waiting for their result.
+    pending: Vec<Pending>,
+    next_id: u64,
+    /// A grade pressed while the run was still going; applied when its result arrives.
+    queued: Option<Grade>,
+    /// The figure F2 jumped to last.
+    figure_cur: Option<usize>,
+    /// Figures opened externally so far for this example (F2 cycles without graphics).
+    figure_next: usize,
+    /// Files to compile ahead; handed out with the next effects.
+    prebuilds: Vec<Job>,
+    src: Box<dyn Source>,
+    content_src: Box<dyn ContentSource>,
+    store: Box<dyn Store>,
+    sink: Box<dyn MarkerSink>,
+}
+
+impl App {
+    pub fn new(
+        src: Box<dyn Source>,
+        content_src: Box<dyn ContentSource>,
+        store: Box<dyn Store>,
+        sink: Box<dyn MarkerSink>,
+        today: NaiveDate,
+    ) -> std::io::Result<Self> {
+        let examples = catalog::scan(src.as_ref())?;
+        let state = store.load();
+        let now = session::now();
+        let marker = Marker {
+            app: "pp",
+            active: true,
+            started: now.clone(),
+            updated: now,
+            example: None,
+            graded: 0,
+            runs: 0,
+        };
+        let mut app = App {
+            examples,
+            state,
+            idx: 0,
+            file: 0,
+            code: String::new(),
+            input: LineInput::default(),
+            phase: Phase::Done,
+            results: BTreeMap::new(),
+            scroll: 0,
+            task_off: None,
+            result_off: 0,
+            metrics: RefCell::new(Metrics::default()),
+            help: false,
+            notice: None,
+            hint: None,
+            error: None,
+            pending_new: Vec::new(),
+            content_error: None,
+            graphics: false,
+            today,
+            marker,
+            content: None,
+            pending: Vec::new(),
+            next_id: 0,
+            queued: None,
+            figure_cur: None,
+            figure_next: 0,
+            prebuilds: Vec::new(),
+            src,
+            content_src,
+            store,
+            sink,
+        };
+        let current = app.state.current.as_ref().and_then(|c| app.position(c));
+        let due = schedule::next(&app.examples, &app.state.cards, today, None)
+            .filter(|&i| app.card_due(i));
+        // A fresh home starts at the first unfinished example in course order.
+        match due.or(current).or_else(|| schedule::next(&app.examples, &app.state.cards, today, None)) {
+            Some(i) => app.goto(i),
+            None => app.finish(),
+        }
+        Ok(app)
+    }
+
+    pub fn current(&self) -> Option<&Example> {
+        self.examples.get(self.idx)
+    }
+
+    pub fn file_name(&self) -> Option<&str> {
+        self.current().and_then(|e| e.files.get(self.file)).map(String::as_str)
+    }
+
+    pub fn result(&self) -> Option<&FileResult> {
+        self.file_name().and_then(|f| self.results.get(f))
+    }
+
+    /// The course folder's file for the example on screen.
+    pub fn current_path(&self) -> Option<PathBuf> {
+        Some(self.src.path(&self.current()?.name, self.file_name()?))
+    }
+
+    fn position(&self, name: &str) -> Option<usize> {
+        self.examples.iter().position(|e| e.name == name)
+    }
+
+    fn card_due(&self, i: usize) -> bool {
+        self.state.cards.get(&self.examples[i].name).is_some_and(|c| c.is_due(self.today))
+    }
+
+    /// Shows example `i` from the start.
+    pub fn goto(&mut self, i: usize) {
+        if self.examples.is_empty() {
+            return self.finish();
+        }
+        self.idx = i.min(self.examples.len() - 1);
+        self.file = 0;
+        self.results.clear();
+        self.input.clear();
+        // Runs still going belong to what he left: their outcomes are dropped.
+        self.pending.clear();
+        self.queued = None;
+        self.error = None;
+        self.reset_scroll();
+        let name = self.examples[self.idx].name.clone();
+        self.pending_new.retain(|n| *n != name);
+        self.phase = Phase::Predict;
+        self.load_code();
+        self.load_content();
+        self.state.current = Some(name);
+        let _ = self.store.save(&self.state);
+        self.touch();
+        self.queue_prebuild(self.idx, 0);
+        if let Some(n) = schedule::next(&self.examples, &self.state.cards, self.today, Some(self.idx)) {
+            self.queue_prebuild(n, 0);
+        }
+    }
+
+    fn queue_prebuild(&mut self, example: usize, file: usize) {
+        let Some(e) = self.examples.get(example) else { return };
+        let Some(f) = e.files.get(file) else { return };
+        let job = Job { id: 0, example: e.name.clone(), file: f.clone(), path: self.src.path(&e.name, f) };
+        if !self.prebuilds.contains(&job) {
+            self.prebuilds.push(job);
+        }
+    }
+
+    /// The prebuild jobs queued since the last call, as effects.
+    pub fn take_prebuilds(&mut self) -> Vec<Effect> {
+        self.prebuilds.drain(..).map(Effect::Prebuild).collect()
+    }
+
+    fn finish(&mut self) {
+        self.phase = Phase::Done;
+        self.state.current = None;
+        let _ = self.store.save(&self.state);
+        self.touch();
+    }
+
+    fn load_code(&mut self) {
+        self.scroll = 0;
+        self.code = match (self.current(), self.file_name()) {
+            (Some(e), Some(f)) => self.src.read(&e.name, f).unwrap_or_default(),
+            _ => String::new(),
+        };
+    }
+
+    fn load_content(&mut self) {
+        self.figure_next = 0;
+        self.figure_cur = None;
+        let id = self.current().map(|e| e.name.clone());
+        self.content = id.as_deref().and_then(|id| self.content_src.get(id));
+        self.content_error = id.as_deref().and_then(|id| self.content_src.error(id));
+    }
+
+    fn select_file(&mut self, f: usize) {
+        self.file = f;
+        self.load_code();
+        self.reset_scroll();
+        self.queue_prebuild(self.idx, f);
+        self.phase = if self.result().is_some() { Phase::Result } else { Phase::Predict };
+    }
+
+    /// Rewrites the session marker for a companion app.
+    fn touch(&mut self) {
+        self.marker.updated = session::now();
+        self.marker.example = (self.phase != Phase::Done).then(|| self.current().map(|e| e.name.clone())).flatten();
+        let _ = self.sink.write(&self.marker);
+    }
+
+    /// Clean quit: the marker says the session ended.
+    pub fn shutdown(&mut self) {
+        let _ = self.store.save(&self.state);
+        self.marker.active = false;
+        self.touch();
+    }
+}
+
+mod keys;
+mod nav;
+mod run;
+mod view;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_ux;

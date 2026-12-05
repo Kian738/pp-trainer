@@ -1,52 +1,127 @@
-//! The right-hand panel: the question, the real output next to his prediction, gcc's warnings.
+//! The right-hand panel. Before the run: the task, scrolled from its bottom, above a fixed
+//! block with the question and the field. After it: the result, scrolled from its top.
 
-use super::{ACCENT, bold, dim, relative};
-use crate::app::{App, FileResult, Phase};
+use super::{ACCENT, bold, dim, relative, result, task};
+use crate::app::{App, Phase};
 use crate::catalog::is_gap;
-use crate::compare::Comparison;
-use crate::diag::{Diag, Kind};
-use crate::exec::TIMEOUT;
+use crate::figures::Gallery;
 use crate::schedule;
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph};
 
 fn block() -> Block<'static> {
     Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(dim()).padding(Padding::horizontal(1))
 }
 
-pub fn draw(f: &mut Frame, app: &App, area: Rect) {
+pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) {
     let inner = block().inner(area);
-    let mut lines: Vec<Line> = Vec::new();
-    match (app.phase, app.result()) {
-        (Phase::Result, Some(r)) => result(&mut lines, r),
-        _ => {
-            lines.push(Line::from(Span::styled("Was gibt es aus?", bold())));
-            if is_gap(&app.code) {
-                lines.push(Line::from(Span::styled(
-                    "Hier fehlt Code: im Editor ergänzen und speichern, dann läuft es von selbst.",
-                    Style::default().fg(Color::Yellow),
-                )));
-            }
-            lines.push(Line::default());
-            let field_y = inner.y + lines.len() as u16;
-            let width = inner.width.saturating_sub(2) as usize;
-            let (shown, cursor_x) = visible(&app.input.text, app.input.cursor, width);
-            lines.push(Line::from(vec![Span::styled("› ", bold().fg(ACCENT)), Span::raw(shown)]));
-            if app.input.text.is_empty() {
-                lines.push(Line::from(Span::styled("Tippen oder nur denken.", dim())));
-            }
-            if app.phase == Phase::Running {
-                lines.push(Line::default());
-                lines.push(Line::from(Span::styled("kompiliert und läuft …", dim())));
-            } else if !app.help && field_y < inner.bottom() {
-                f.set_cursor_position(Position { x: inner.x + 2 + cursor_x as u16, y: field_y });
-            }
+    f.render_widget(block(), area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    match (app.phase, app.result(), app.file_name()) {
+        (Phase::Result, Some(r), Some(file)) => show_result(f, app, r, file, inner),
+        _ => show_task(f, app, gallery, inner),
+    }
+}
+
+/// From the top; a dim `↓ mehr` on the last row while there is more below.
+fn show_result(f: &mut Frame, app: &App, r: &crate::app::FileResult, file: &str, inner: Rect) {
+    let lines = result::lines(app, r, file, inner.width as usize);
+    let h = inner.height as usize;
+    let max = lines.len().saturating_sub(h);
+    let off = app.result_off.min(max);
+    let more = off < max;
+    let shown = if more { h - 1 } else { h };
+    {
+        let mut m = app.metrics.borrow_mut();
+        m.result_max = max;
+        m.page = h;
+    }
+    let visible: Vec<Line> = lines.into_iter().skip(off).take(shown).collect();
+    f.render_widget(Paragraph::new(visible), inner);
+    if more {
+        let row = Rect { y: inner.bottom() - 1, height: 1, ..inner };
+        f.render_widget(Paragraph::new(Line::from(Span::styled("↓ mehr", dim()))), row);
+    }
+}
+
+/// The question block at the bottom never moves; the task fills what is above it.
+fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, inner: Rect) {
+    let width = inner.width as usize;
+    let mut fixed: Vec<Line> = vec![Line::from(Span::styled("Was gibt es aus?", bold()))];
+    if is_gap(&app.code) {
+        let hint = "Hier fehlt Code: im Editor ergänzen und speichern, dann läuft es von selbst.";
+        fixed.extend(task::wrap(hint, width, Style::default().fg(Color::Yellow)));
+    }
+    fixed.push(Line::default());
+    let field_row = fixed.len();
+    let text_width = inner.width.saturating_sub(2) as usize;
+    let (shown, cursor_x) = visible(&app.input.text, app.input.cursor, text_width);
+    fixed.push(Line::from(vec![Span::styled("› ", bold().fg(ACCENT)), Span::raw(shown)]));
+    if app.input.text.is_empty() {
+        fixed.push(Line::from(Span::styled("Tippen oder nur denken.", dim())));
+    }
+    if app.phase == Phase::Running {
+        fixed.push(Line::default());
+        fixed.push(Line::from(Span::styled("kompiliert und läuft …", dim())));
+    }
+    if let Some(e) = &app.error {
+        fixed.push(Line::default());
+        fixed.extend(task::wrap(e, width, Style::default().fg(Color::Red)));
+    }
+    let fixed_h = (fixed.len() as u16).min(inner.height);
+    let bottom = Rect { y: inner.bottom() - fixed_h, height: fixed_h, ..inner };
+    let top = Rect { height: inner.height - fixed_h, ..inner };
+    f.render_widget(Paragraph::new(fixed), bottom);
+    if top.height > 0 {
+        scrolled_task(f, app, gallery, top);
+    }
+    if app.phase != Phase::Running && !app.help && (field_row as u16) < fixed_h {
+        f.set_cursor_position(Position { x: inner.x + 2 + cursor_x as u16, y: bottom.y + field_row as u16 });
+    }
+}
+
+/// The task area: bottom-anchored. `task_off` counts lines hidden below; `None` is the end of
+/// the text. A dim `↑ N Absätze davor` takes the top row while something is hidden above.
+fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) {
+    let h = area.height as usize;
+    let t = task::build(app, gallery, area.width as usize, h);
+    let len = t.lines.len();
+    let task_max = len.saturating_sub(h);
+    let text_end_off = len - t.text_len;
+    let off = if len <= h { 0 } else { app.task_off.unwrap_or(text_end_off).min(task_max) };
+    let end = len - off;
+    let mut start = end.saturating_sub(h);
+    let marker = start > 0;
+    if marker {
+        start = end.saturating_sub(h - 1);
+    }
+    {
+        let mut m = app.metrics.borrow_mut();
+        m.task_max = task_max;
+        m.text_end_off = text_end_off.min(task_max);
+        m.page = h;
+        m.figures = t.slots.iter().map(|s| len.saturating_sub(s.start + h - 1).min(task_max)).collect();
+    }
+    let body_y = area.y + u16::from(marker);
+    let visible: Vec<Line> = t.lines[start..end].to_vec();
+    f.render_widget(Paragraph::new(visible), Rect { y: body_y, height: (end - start) as u16, ..area });
+    if marker {
+        let n = t.paras.iter().filter(|&&p| p < start).count().max(1);
+        let text = format!("↑ {n} {} davor", if n == 1 { "Absatz" } else { "Absätze" });
+        f.render_widget(Paragraph::new(Line::from(Span::styled(text, dim()))), Rect { height: 1, ..area });
+    }
+    for s in &t.slots {
+        let first = s.start + 1;
+        if first >= start && first + s.rows as usize <= end {
+            let r = Rect { x: area.x, y: body_y + (first - start) as u16, width: s.cols, height: s.rows };
+            gallery.draw(f, &s.path, r);
         }
     }
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block()), area);
 }
 
 /// The part of `text` that fits `width`, scrolled so the cursor stays visible.
@@ -57,114 +132,19 @@ fn visible(text: &str, cursor: usize, width: usize) -> (String, usize) {
     (chars[start..chars.len().min(start + width)].iter().collect(), cursor - start)
 }
 
-fn section(lines: &mut Vec<Line<'static>>, title: &str, right: Option<Span<'static>>) {
-    if !lines.is_empty() {
-        lines.push(Line::default());
-    }
-    let mut spans = vec![Span::styled(title.to_string(), bold())];
-    if let Some(r) = right {
-        spans.push(Span::raw("   "));
-        spans.push(r);
-    }
-    lines.push(Line::from(spans));
-}
-
-fn result(lines: &mut Vec<Line<'static>>, r: &FileResult) {
-    let o = &r.outcome;
-    if let Some(p) = &o.problem {
-        section(lines, "Ging nicht", None);
-        lines.push(Line::from(Span::styled(p.clone(), Style::default().fg(Color::Red))));
-        return;
-    }
-    if !o.compiled() {
-        section(lines, "Kompiliert nicht", None);
-        diags(lines, &o.diags, Kind::Error);
-        if let Some(raw) = &o.raw_error {
-            lines.extend(raw.lines().map(|l| Line::from(Span::styled(l.to_string(), dim()))));
-        }
-        diags_section(lines, &o.diags);
-        return;
-    }
-    let Some(run) = &o.run else { return };
-    let exit = match run.code {
-        Some(0) => Span::styled(format!("Exit 0 · {} ms", run.millis), dim()),
-        Some(c) => Span::styled(format!("Exit {c} · {} ms", run.millis), Style::default().fg(Color::Yellow)),
-        None => Span::styled(format!("nach {} s gestoppt", TIMEOUT.as_secs()), Style::default().fg(Color::Yellow)),
-    };
-    section(lines, "Ausgabe", Some(exit));
-    output(lines, &run.stdout, r.comparison.as_ref());
-    if !run.stderr.trim().is_empty() {
-        lines.extend(run.stderr.lines().map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(Color::Red)))));
-    }
-    if let Some(c) = &r.comparison {
-        let verdict = if c.exact() {
-            Span::styled("stimmt", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))
-        } else {
-            let n = c.misses();
-            Span::styled(format!("{n} {} anders", if n == 1 { "Wort" } else { "Wörter" }), Style::default().fg(Color::Yellow))
-        };
-        section(lines, "Deine Vorhersage", Some(verdict));
-        let mut spans = Vec::new();
-        for (w, hit) in &c.predicted {
-            let st = if *hit { Style::default().fg(Color::Green) } else { Style::default().fg(Color::Red).add_modifier(Modifier::CROSSED_OUT) };
-            spans.push(Span::styled(w.clone(), st));
-            spans.push(Span::raw(" "));
-        }
-        lines.push(Line::from(spans));
-    }
-    diags_section(lines, &o.diags);
-}
-
-/// The real output; words he did not predict are underlined in yellow.
-fn output(lines: &mut Vec<Line<'static>>, stdout: &str, cmp: Option<&Comparison>) {
-    if stdout.is_empty() {
-        lines.push(Line::from(Span::styled("(keine Ausgabe)", dim())));
-        return;
-    }
-    let miss = Style::default().fg(Color::Yellow).add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
-    for (i, text) in stdout.lines().enumerate() {
-        let mut spans = Vec::new();
-        let mut at = 0;
-        for w in cmp.into_iter().flat_map(|c| c.actual.iter()).filter(|w| w.line == i && !w.hit) {
-            spans.push(Span::raw(text[at..w.start].to_string()));
-            spans.push(Span::styled(text[w.start..w.end].to_string(), miss));
-            at = w.end;
-        }
-        spans.push(Span::raw(text[at..].to_string()));
-        lines.push(Line::from(spans));
-    }
-    if !stdout.ends_with('\n') {
-        lines.push(Line::from(Span::styled("(ohne Zeilenumbruch am Ende)", dim())));
-    }
-}
-
-fn diags_section(lines: &mut Vec<Line<'static>>, all: &[Diag]) {
-    let n = all.iter().filter(|d| d.kind == Kind::Warning).count();
-    if n > 0 {
-        section(lines, if n == 1 { "Warnung" } else { "Warnungen" }, None);
-        diags(lines, all, Kind::Warning);
-    }
-}
-
-fn diags(lines: &mut Vec<Line<'static>>, all: &[Diag], kind: Kind) {
-    let color = if kind == Kind::Error { Color::Red } else { Color::Yellow };
-    for d in all.iter().filter(|d| d.kind == kind) {
-        let mut spans = vec![Span::styled(format!("Z. {}  ", d.line), Style::default().fg(color)), Span::raw(d.message.clone())];
-        if let Some(fl) = &d.flag {
-            spans.push(Span::styled(format!("  {fl}"), dim()));
-        }
-        lines.push(Line::from(spans));
-    }
-}
-
-/// Nothing new and nothing due.
+/// Nothing new and nothing due, or nothing at all.
 pub fn done(f: &mut Frame, app: &App, area: Rect) {
-    let mut lines = vec![
-        Line::default(),
-        Line::from(Span::styled("Alles durch.", bold().fg(ACCENT))),
-        Line::default(),
-        Line::from("Neue Beispiele kommen nach git pull von selbst dazu."),
-    ];
+    let mut lines = vec![Line::default()];
+    if app.examples.is_empty() {
+        lines.push(Line::from(Span::styled("Keine Beispiele gefunden.", bold().fg(ACCENT))));
+        lines.push(Line::default());
+        lines.push(Line::from("Sie erscheinen von selbst, sobald sie im Kursordner liegen."));
+        f.render_widget(Paragraph::new(lines).block(block()), area);
+        return;
+    }
+    lines.push(Line::from(Span::styled("Alles durch.", bold().fg(ACCENT))));
+    lines.push(Line::default());
+    lines.push(Line::from("Neue Beispiele kommen nach git pull von selbst dazu."));
     if let Some((e, d)) = schedule::next_return(&app.examples, &app.state.cards) {
         lines.push(Line::from(vec![
             Span::raw("Nächste Wiederholung: "),

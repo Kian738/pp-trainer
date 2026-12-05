@@ -1,15 +1,20 @@
 //! Compile and run one `.c` file. The process work sits behind [`Toolchain`].
 
+use crate::build;
 use crate::diag::{self, Diag, Kind};
-use std::hash::{Hash, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// Same flags as the course's `.vscode/run-c.ps1`.
 pub const GCC_FLAGS: [&str; 6] = ["-std=c2x", "-Wall", "-Wextra", "-Wpedantic", "-g", "-O0"];
 pub const TIMEOUT: Duration = Duration::from_secs(5);
+/// A compiler that takes longer than this is killed.
+pub const COMPILE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Shown when the compiler is missing.
+pub const NO_COMPILER: &str = "gcc nicht gefunden – PP_CC setzen oder gcc installieren";
+pub const COMPILE_TIMED_OUT: &str = "Kompilieren abgebrochen (30 s)";
 /// Output beyond this is cut (a runaway loop of printf).
 const MAX_OUTPUT: usize = 64 * 1024;
 
@@ -23,9 +28,11 @@ pub struct Compiled {
 pub struct Ran {
     pub stdout: String,
     pub stderr: String,
-    /// `None` when it was stopped after [`TIMEOUT`].
+    /// `None` when it was stopped after [`TIMEOUT`]. A signal is `sig << 8`, as Cygwin does.
     pub code: Option<i32>,
     pub millis: u128,
+    /// Lines of output that were read but not kept (see [`MAX_OUTPUT`]).
+    pub omitted: usize,
 }
 
 pub trait Toolchain: Send + Sync {
@@ -53,11 +60,14 @@ impl Outcome {
 /// Compiles `src` into `build_dir` (never into the course repo) and runs it in its folder.
 pub fn execute(tc: &dyn Toolchain, src: &Path, build_dir: &Path) -> Outcome {
     let src = &plain(src);
-    let exe = plain(build_dir).join(exe_name(src));
-    let compiled = match tc.compile(src, &exe) {
+    // An unchanged file is not compiled again (see `build`).
+    let (compiled, exe) = match build::ensure(tc, src, &plain(build_dir)) {
         Ok(c) => c,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Outcome { problem: Some("gcc nicht gefunden (PATH)".into()), ..Outcome::default() };
+            return Outcome { problem: Some(NO_COMPILER.into()), ..Outcome::default() };
+        }
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+            return Outcome { problem: Some(COMPILE_TIMED_OUT.into()), ..Outcome::default() };
         }
         Err(e) => return Outcome { problem: Some(format!("gcc: {e}")), ..Outcome::default() },
     };
@@ -74,7 +84,8 @@ pub fn execute(tc: &dyn Toolchain, src: &Path, build_dir: &Path) -> Outcome {
 }
 
 /// `\\?\F:\x` → `F:\x`. `fs::canonicalize` returns such verbatim paths on Windows and
-/// gcc's `cc1` cannot open them ("No such file or directory").
+/// gcc's `cc1` cannot open them ("No such file or directory"). Other systems have none.
+#[cfg(windows)]
 pub fn plain(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
     match s.strip_prefix(r"\\?\") {
@@ -83,27 +94,47 @@ pub fn plain(p: &Path) -> PathBuf {
     }
 }
 
-/// `p.c` in `04.06i_integer_promotion` → `0406i_integer_promotion-p-<hash>.exe`.
-fn exe_name(src: &Path) -> String {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut h);
-    let part = |p: Option<&std::ffi::OsStr>| {
-        p.map(|s| s.to_string_lossy().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<String>())
-            .unwrap_or_default()
-    };
-    let dir = part(src.parent().and_then(Path::file_name));
-    format!("{dir}-{}-{:08x}.exe", part(src.file_stem()), h.finish() as u32)
+#[cfg(not(windows))]
+pub fn plain(p: &Path) -> PathBuf {
+    p.to_path_buf()
 }
 
-/// The real gcc on PATH.
-pub struct Gcc;
+/// The compiler: `PP_CC` or `gcc` on PATH.
+pub struct Gcc {
+    pub cc: String,
+}
+
+impl Gcc {
+    pub fn from_env() -> Self {
+        Gcc { cc: compiler_name(std::env::var("PP_CC").ok().as_deref()) }
+    }
+}
+
+/// `PP_CC` when set and not blank, else `gcc`.
+pub fn compiler_name(pp_cc: Option<&str>) -> String {
+    pp_cc.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("gcc").to_string()
+}
+
+/// A child's exit status as one number. A signal is reported like Cygwin does (`sig << 8`),
+/// so the same crash reads the same on every system.
+fn status_code(status: ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return Some(sig << 8);
+        }
+    }
+    status.code()
+}
 
 impl Toolchain for Gcc {
     fn compile(&self, src: &Path, exe: &Path) -> io::Result<Compiled> {
+        use wait_timeout::ChildExt;
         if let Some(dir) = exe.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let out = Command::new("gcc")
+        let mut child = Command::new(&self.cc)
             .args(GCC_FLAGS)
             .arg("-fdiagnostics-color=never")
             .arg(src)
@@ -111,8 +142,18 @@ impl Toolchain for Gcc {
             .arg(exe)
             .current_dir(src.parent().unwrap_or(Path::new(".")))
             .stdin(Stdio::null())
-            .output()?;
-        Ok(Compiled { ok: out.status.success(), stderr: text(&out.stderr) })
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let err = drain(child.stderr.take());
+        match child.wait_timeout(COMPILE_TIMEOUT)? {
+            Some(status) => Ok(Compiled { ok: status.success(), stderr: err.join().unwrap_or_default().0 }),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(io::Error::from(io::ErrorKind::TimedOut))
+            }
+        }
     }
 
     fn run(&self, exe: &Path, cwd: &Path) -> io::Result<Ran> {
@@ -128,7 +169,7 @@ impl Toolchain for Gcc {
         let out = drain(child.stdout.take());
         let err = drain(child.stderr.take());
         let code = match child.wait_timeout(TIMEOUT)? {
-            Some(status) => status.code(),
+            Some(status) => status_code(status),
             None => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -136,17 +177,29 @@ impl Toolchain for Gcc {
             }
         };
         let millis = start.elapsed().as_millis();
-        Ok(Ran { stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default(), code, millis })
+        let (stdout, omitted) = out.join().unwrap_or_default();
+        Ok(Ran { stdout, stderr: err.join().unwrap_or_default().0, code, millis, omitted })
     }
 }
 
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
+/// Reads a pipe to its end. Keeps the first [`MAX_OUTPUT`] bytes and counts the lines after
+/// them, so the screen can say how much was left out.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<(String, usize)> {
     std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(p) = pipe {
-            let _ = p.take(MAX_OUTPUT as u64).read_to_end(&mut buf);
+        let mut kept = Vec::new();
+        let mut omitted = 0;
+        if let Some(mut p) = pipe {
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = p.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let room = MAX_OUTPUT.saturating_sub(kept.len()).min(n);
+                kept.extend_from_slice(&buf[..room]);
+                omitted += buf[room..n].iter().filter(|&&b| b == b'\n').count();
+            }
         }
-        text(&buf)
+        (text(&kept), omitted)
     })
 }
 
@@ -170,11 +223,17 @@ pub mod fake {
         pub compile: Mutex<Option<io::Result<Compiled>>>,
         pub run: Mutex<Option<io::Result<Ran>>>,
         pub calls: Mutex<Vec<String>>,
+        /// Leaves a file at the exe path like a real gcc (the cache checks for it).
+        pub write_exe: bool,
     }
 
     impl Toolchain for FakeToolchain {
         fn compile(&self, src: &Path, exe: &Path) -> io::Result<Compiled> {
             self.calls.lock().unwrap().push(format!("compile {} -> {}", src.display(), exe.display()));
+            if self.write_exe {
+                std::fs::create_dir_all(exe.parent().unwrap())?;
+                std::fs::write(exe, b"exe")?;
+            }
             self.compile.lock().unwrap().take().unwrap_or(Ok(Compiled { ok: true, stderr: String::new() }))
         }
         fn run(&self, exe: &Path, cwd: &Path) -> io::Result<Ran> {
@@ -231,7 +290,7 @@ mod tests {
     fn missing_gcc_is_named() {
         let tc = FakeToolchain::default();
         *tc.compile.lock().unwrap() = Some(Err(io::Error::from(io::ErrorKind::NotFound)));
-        assert_eq!(execute(&tc, &src(), Path::new("/b")).problem.as_deref(), Some("gcc nicht gefunden (PATH)"));
+        assert_eq!(execute(&tc, &src(), Path::new("/b")).problem.as_deref(), Some(NO_COMPILER));
     }
 
     /// Regression: the real run failed on every example with `\\?\F:…: No such file`.
@@ -245,9 +304,108 @@ mod tests {
         assert!(!calls[0].contains(r"\\?\"), "{}", calls[0]);
     }
 
+    /// A real folder with one source file, for the cache tests.
+    fn site(name: &str, code: &str) -> (PathBuf, PathBuf) {
+        let d = std::env::temp_dir().join(format!("pp-exec-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("04.05a_x")).unwrap();
+        std::fs::write(d.join("04.05a_x").join("p.c"), code).unwrap();
+        (d.join("04.05a_x").join("p.c"), d.join("build"))
+    }
+
+    fn compiles(tc: &FakeToolchain) -> usize {
+        tc.calls.lock().unwrap().iter().filter(|c| c.starts_with("compile")).count()
+    }
+
     #[test]
-    fn exe_names_are_distinct_per_file() {
-        assert_ne!(exe_name(Path::new("/a/x/p1.c")), exe_name(Path::new("/a/x/p2.c")));
-        assert_eq!(exe_name(Path::new("/a/05.06m_ß/p.c")).split('-').next(), Some("0506m_"));
+    fn unchanged_source_is_compiled_once() {
+        let (src, build) = site("once", "int main(void){return 0;}");
+        let tc = FakeToolchain { write_exe: true, ..Default::default() };
+        *tc.compile.lock().unwrap() = Some(Ok(Compiled { ok: true, stderr: "p.c:1:1: warning: w
+".into() }));
+        let first = execute(&tc, &src, &build);
+        let second = execute(&tc, &src, &build);
+        assert_eq!(compiles(&tc), 1);
+        assert_eq!(tc.calls.lock().unwrap().iter().filter(|c| c.starts_with("run")).count(), 2);
+        assert_eq!(first.diags, second.diags, "the warning survives the cache");
+        assert_eq!(second.diags.len(), 1);
+    }
+
+    #[test]
+    fn a_source_edit_compiles_again() {
+        let (src, build) = site("edit", "int main(void){return 0;}");
+        let tc = FakeToolchain { write_exe: true, ..Default::default() };
+        execute(&tc, &src, &build);
+        std::fs::write(&src, "int main(void){return 1;}").unwrap();
+        execute(&tc, &src, &build);
+        assert_eq!(compiles(&tc), 2);
+        execute(&tc, &src, &build);
+        assert_eq!(compiles(&tc), 2);
+        let exes = std::fs::read_dir(&build).unwrap().flatten().filter(|e| e.path().extension().is_none_or(|x| x != "txt")).count();
+        assert_eq!(exes, 2, "the old build is only a moment old: a run may still be about to start it");
+    }
+
+    #[test]
+    fn a_failed_compile_is_cached_without_running() {
+        let (src, build) = site("fail", "int main(void){x}");
+        let tc = FakeToolchain::default();
+        *tc.compile.lock().unwrap() = Some(Ok(Compiled { ok: false, stderr: "p.c:1:17: error: 'x' undeclared
+".into() }));
+        let a = execute(&tc, &src, &build);
+        let b = execute(&tc, &src, &build);
+        assert_eq!((compiles(&tc), a.diags.len(), b.diags.len()), (1, 1, 1));
+        assert!(b.run.is_none());
+    }
+
+    #[test]
+    fn a_deleted_exe_is_built_again() {
+        let (src, build) = site("gone", "int main(void){return 0;}");
+        let tc = FakeToolchain { write_exe: true, ..Default::default() };
+        execute(&tc, &src, &build);
+        for e in std::fs::read_dir(&build).unwrap().flatten() {
+            if e.path().extension().is_some_and(|x| x == "exe") {
+                std::fs::remove_file(e.path()).unwrap();
+            }
+        }
+        execute(&tc, &src, &build);
+        assert_eq!(compiles(&tc), 2);
+    }
+
+    #[test]
+    fn prebuild_compiles_but_does_not_run_and_enter_reuses_it() {
+        let (src, build) = site("pre", "int main(void){return 0;}");
+        let tc = FakeToolchain { write_exe: true, ..Default::default() };
+        build::prebuild(&tc, &src, &build);
+        assert_eq!(compiles(&tc), 1);
+        assert!(tc.calls.lock().unwrap().iter().all(|c| !c.starts_with("run")));
+        execute(&tc, &src, &build);
+        assert_eq!(compiles(&tc), 1);
+    }
+
+    /// A run that arrives while the same file prebuilds waits and does not start a second gcc.
+    #[test]
+    fn a_run_waits_for_the_prebuild_of_the_same_file() {
+        use std::sync::Arc;
+        struct Slow(FakeToolchain);
+        impl Toolchain for Slow {
+            fn compile(&self, src: &Path, exe: &Path) -> io::Result<Compiled> {
+                std::thread::sleep(Duration::from_millis(150));
+                self.0.compile(src, exe)
+            }
+            fn run(&self, exe: &Path, cwd: &Path) -> io::Result<Ran> {
+                self.0.run(exe, cwd)
+            }
+        }
+        let (src, build) = site("wait", "int main(void){return 0;}");
+        let tc = Arc::new(Slow(FakeToolchain { write_exe: true, ..Default::default() }));
+        let pre = {
+            let (tc, src, build) = (tc.clone(), src.clone(), build.clone());
+            std::thread::spawn(move || build::prebuild(&*tc, &src, &build))
+        };
+        std::thread::sleep(Duration::from_millis(40));
+        let out = execute(&*tc, &src, &build);
+        pre.join().unwrap();
+        assert!(out.compiled());
+        assert_eq!(compiles(&tc.0), 1);
     }
 }

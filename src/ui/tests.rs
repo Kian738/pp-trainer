@@ -1,6 +1,8 @@
 use super::*;
 use crate::app::{App, Effect, Key};
 use crate::catalog::fake::FakeSource;
+use crate::content::Content;
+use crate::content::fake::MemContent;
 use crate::diag::{Diag, Kind};
 use crate::exec::{Outcome, Ran};
 use crate::session::fake::MemMarker;
@@ -12,17 +14,30 @@ fn day() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, 5).unwrap()
 }
 
-fn app() -> App {
-    let src = FakeSource::with(&[
-        ("04.06i_integer_promotion", "p.c", "#include <stdio.h>\n\nint main(void)\n{\n\tchar b = 0xff;\n\tprintf(\"b: %u\\n\", b);\n}\n"),
+const P: &str = "#include <stdio.h>\n\nint main(void)\n{\n\tchar b = 0xff;\n\tprintf(\"b: %u\\n\", b);\n}\n";
+
+fn files() -> FakeSource {
+    FakeSource::with(&[
+        ("04.06i_integer_promotion", "p.c", P),
         ("05.06m_ß", "p.c", "printf(\"ß: %s\\n\", \"ToDo: Hier Hex-Werte einfügen\");"),
-    ]);
-    App::new(Box::new(src), Box::new(MemStore::default()), Box::new(MemMarker::default()), day()).unwrap()
+    ])
+}
+
+fn app() -> App {
+    app_with(MemContent::default())
+}
+
+fn app_with(content: MemContent) -> App {
+    app_on(files(), content)
+}
+
+fn app_on(src: FakeSource, content: MemContent) -> App {
+    App::new(Box::new(src), Box::new(content), Box::new(MemStore::default()), Box::new(MemMarker::default()), day()).unwrap()
 }
 
 fn render(app: &App, w: u16, h: u16) -> (String, Hits) {
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-    let mut hits = Hits::new();
+    let mut hits = Hits::default();
     t.draw(|f| hits = draw(f, app)).unwrap();
     let buf = t.backend().buffer().clone();
     let mut s = String::new();
@@ -35,37 +50,70 @@ fn render(app: &App, w: u16, h: u16) -> (String, Hits) {
     (s, hits)
 }
 
-fn answer(app: &mut App, stdout: &str, diags: Vec<Diag>) {
+fn ran(stdout: &str) -> Ran {
+    Ran { stdout: stdout.into(), code: Some(0), millis: 12, ..Ran::default() }
+}
+
+fn answer_with(app: &mut App, outcome: Outcome) {
     let fx = app.on_key(Key::Enter);
-    let [Effect::Run(job)] = fx.as_slice() else { panic!() };
+    let fx: Vec<_> = fx.into_iter().filter(|e| !matches!(e, Effect::Prebuild(_))).collect();
+    let [Effect::Run(job)] = fx.as_slice() else { panic!("{fx:?}") };
     let job = job.clone();
-    app.on_outcome(&job, Outcome { diags, run: Some(Ran { stdout: stdout.into(), code: Some(0), millis: 12, ..Ran::default() }), ..Outcome::default() });
+    app.on_outcome(&job, outcome);
+}
+
+fn answer(app: &mut App, stdout: &str, diags: Vec<Diag>) {
+    answer_with(app, Outcome { diags, run: Some(ran(stdout)), ..Outcome::default() });
+}
+
+fn typed(app: &mut App, text: &str) {
+    text.chars().for_each(|c| {
+        app.on_key(Key::Char(c));
+    });
+}
+
+fn wants(s: &str, list: &[&str]) {
+    for want in list {
+        assert!(s.contains(want), "missing {want:?} in\n{s}");
+    }
 }
 
 #[test]
 fn predict_screen() {
     let a = app();
     let (s, hits) = render(&a, 120, 24);
-    for want in ["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Was gibt es aus?", "Tippen oder nur denken.", "Enter  ausführen", "F1 Hilfe", "char b = 0xff;"] {
-        assert!(s.contains(want), "missing {want:?} in\n{s}");
-    }
-    assert!(hits.iter().any(|(_, k)| *k == Key::Enter));
+    wants(&s, &["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Was gibt es aus?", "Tippen oder nur denken.", "Enter: ausführen", "F1 Hilfe", "char b = 0xff;"]);
+    assert!(hits.buttons.iter().any(|(_, k)| *k == Key::Enter));
 }
 
 #[test]
 fn result_screen_with_a_wrong_word_and_a_warning() {
     let mut a = app();
-    "b: 255".chars().for_each(|c| {
-        a.on_key(Key::Char(c));
-    });
+    typed(&mut a, "b: 255");
     let w = Diag { kind: Kind::Warning, line: 5, col: 11, message: "overflow in conversion".into(), flag: Some("-Woverflow".into()) };
     answer(&mut a, "b: 4294967295\n", vec![w]);
     let (s, hits) = render(&a, 120, 24);
-    for want in ["Ausgabe", "Exit 0 · 12 ms", "b: 4294967295", "Deine Vorhersage", "1 Wort anders", "Warnung", "Z. 5", "-Woverflow", "← nochmal", "gewusst →", "▌"] {
-        assert!(s.contains(want), "missing {want:?} in\n{s}");
-    }
-    let keys: Vec<Key> = hits.iter().map(|h| h.1).collect();
-    assert!(keys.contains(&Key::Left) && keys.contains(&Key::Right));
+    wants(&s, &["Ausgabe", "Exit 0 · 12 ms", "b: 4294967295", "Deine Vorhersage", "b: 255", "Zeile 1 anders", "Warnung", "Z. 5", "-Woverflow", "← nochmal", "gewusst →", "Enter: nochmal", "▌"]);
+    let keys: Vec<Key> = hits.buttons.iter().map(|h| h.1).collect();
+    assert!(keys.contains(&Key::Left) && keys.contains(&Key::Right) && keys.contains(&Key::Enter));
+}
+
+#[test]
+fn a_right_prediction_is_called_right_and_the_footer_suggests_gewusst() {
+    let mut a = app();
+    typed(&mut a, "b: 255");
+    answer(&mut a, "b: 255\n", vec![]);
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["stimmt", "Enter: gewusst"]);
+}
+
+#[test]
+fn a_missing_line_is_named() {
+    let mut a = app();
+    typed(&mut a, "a 1");
+    answer(&mut a, "a 1\nb 2\n", vec![]);
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Zeile 2 fehlt"]);
 }
 
 #[test]
@@ -73,7 +121,8 @@ fn gap_examples_say_so() {
     let mut a = app();
     a.on_key(Key::PageDown);
     let (s, _) = render(&a, 120, 24);
-    assert!(s.contains("Hier fehlt Code"), "{s}");
+    wants(&s, &["Hier fehlt Code", "Enter: im Editor ergänzen"]);
+    assert!(!s.contains("Enter: ausführen"));
 }
 
 #[test]
@@ -82,9 +131,16 @@ fn done_screen_names_the_next_return() {
     a.grade(crate::schedule::Grade::Nochmal);
     a.grade(crate::schedule::Grade::Gewusst);
     let (s, _) = render(&a, 100, 20);
-    for want in ["Alles durch.", "Nächste Wiederholung", "04.06i integer promotion", "in 3 Tagen", "Esc  beenden", "Kap. 5", "1/1"] {
-        assert!(s.contains(want), "missing {want:?} in\n{s}");
-    }
+    wants(&s, &["Alles durch.", "Nächste Wiederholung", "04.06i integer promotion", "in 3 Tagen", "Esc  beenden", "Kap. 5", "1/1"]);
+}
+
+#[test]
+fn no_examples_is_said_in_words() {
+    let a = app_on(FakeSource::default(), MemContent::default());
+    let (s, hits) = render(&a, 100, 20);
+    wants(&s, &["Keine Beispiele gefunden."]);
+    assert!(!s.contains("Alles durch."));
+    assert!(hits.buttons.iter().any(|(_, k)| *k == Key::Quit), "the way out is there");
 }
 
 #[test]
@@ -93,11 +149,15 @@ fn small_terminals_do_not_panic() {
     for (w, h) in [(60, 20), (30, 8), (10, 4), (1, 1)] {
         render(&a, w, h);
     }
+    answer(&mut a, "x\n", vec![]);
+    for (w, h) in [(60, 20), (30, 8), (10, 4), (1, 1)] {
+        render(&a, w, h);
+    }
     a.on_key(Key::Help);
     for (w, h) in [(120, 30), (20, 6)] {
         let (s, _) = render(&a, w, h);
         if w == 120 {
-            assert!(s.contains("Strg+E"), "{s}");
+            wants(&s, &["Strg+E"]);
         }
     }
 }
@@ -108,4 +168,212 @@ fn relative_days() {
     assert_eq!(relative(d, d), "heute");
     assert_eq!(relative(d, d + chrono::Days::new(1)), "morgen");
     assert_eq!(relative(d, d + chrono::Days::new(10)), "in 10 Tagen");
+}
+
+const NAME: &str = "04.06i_integer_promotion";
+
+fn script(task: &str) -> Content {
+    let mut c = Content {
+        section: "4.6 Funktion printf zur Textausgabe".into(),
+        page: 95,
+        task: task.into(),
+        explain: "Das char wird zu int erweitert.".into(),
+        figures: vec![crate::content::Figure { file: "f-1.png".into(), ..Default::default() }],
+        ..Content::default()
+    };
+    c.expected.insert("p.c".into(), "b: 255".into());
+    c
+}
+
+fn with_content(c: Content) -> App {
+    let m = MemContent::default();
+    m.put(NAME, "c", c);
+    app_with(m)
+}
+
+#[test]
+fn task_text_shows_in_predict() {
+    let (s, _) = render(&with_content(script("Was druckt dieses Programm?\n\nDenk an die Promotion.")), 120, 24);
+    wants(&s, &["4.6 Funktion printf zur Textausgabe · S. 95", "Was druckt dieses Programm?", "Denk an die Promotion.", "Abbildung · F2 öffnet", "Was gibt es aus?", "Tippen oder nur denken."]);
+}
+
+#[test]
+fn without_content_the_panel_is_unchanged() {
+    let (s, _) = render(&app(), 120, 24);
+    assert!(!s.contains("S. 95") && !s.contains("Abbildung") && !s.contains("Skript") && !s.contains("↑"), "{s}");
+}
+
+#[test]
+fn broken_content_is_named_in_the_panel() {
+    let m = MemContent::default();
+    m.put_broken(NAME, "04.06i_integer_promotion.json");
+    let (s, _) = render(&app_with(m), 120, 24);
+    wants(&s, &["Inhalt fehlerhaft: 04.06i_integer_promotion.json"]);
+}
+
+fn long_task() -> String {
+    (0..58).map(|i| format!("Absatz {i}: {}", "wort ".repeat(49).trim_end())).collect::<Vec<_>>().join("\n\n") + "\n\nSCHLUSSWORT am Ende."
+}
+
+#[test]
+fn a_long_task_ends_at_the_question_and_says_what_is_above() {
+    let c = script(&long_task());
+    let words = c.task.split_whitespace().count();
+    assert!(words > 2800, "{words}");
+    let a = with_content(c);
+    let (s, _) = render(&a, 120, 30);
+    wants(&s, &["SCHLUSSWORT am Ende.", "Absätze davor", "Was gibt es aus?", "› ", "Tippen oder nur denken."]);
+    assert!(!s.contains("Absatz 0:"), "the start is scrolled away");
+}
+
+#[test]
+fn scrolling_up_reaches_the_start_and_drops_the_marker() {
+    let a = with_content(script(&long_task()));
+    render(&a, 120, 30);
+    let mut a = a;
+    for _ in 0..400 {
+        a.on_key(Key::PanelPageUp);
+        render(&a, 120, 30);
+    }
+    let (s, _) = render(&a, 120, 30);
+    wants(&s, &["4.6 Funktion printf zur Textausgabe", "Absatz 0:", "Was gibt es aus?"]);
+    assert!(!s.contains("Absätze davor"), "{s}");
+}
+
+#[test]
+fn the_field_is_where_it_was_whatever_is_scrolled() {
+    let mut a = with_content(script(&long_task()));
+    let row = |s: &str| s.lines().position(|l| l.contains("Was gibt es aus?"));
+    let (s0, _) = render(&a, 120, 30);
+    a.on_key(Key::PanelPageUp);
+    let (s1, _) = render(&a, 120, 30);
+    assert!(row(&s0).is_some());
+    assert_eq!(row(&s0), row(&s1));
+}
+
+#[test]
+fn a_long_explanation_scrolls_and_says_there_is_more() {
+    let mut c = script("Aufgabe.");
+    c.explain = (0..80).map(|i| format!("Erklärung Zeile {i}")).collect::<Vec<_>>().join("\n");
+    let mut a = with_content(c);
+    answer(&mut a, "b: 255\n", vec![]);
+    let (s, _) = render(&a, 120, 30);
+    wants(&s, &["↓ mehr", "Ausgabe"]);
+    assert!(!s.contains("Erklärung Zeile 79"));
+    for _ in 0..30 {
+        a.on_key(Key::PanelPageDown);
+        render(&a, 120, 30);
+    }
+    let (s, _) = render(&a, 120, 30);
+    wants(&s, &["Erklärung Zeile 79"]);
+    assert!(!s.contains("↓ mehr"), "{s}");
+}
+
+#[test]
+fn result_shows_script_output_when_it_differs_and_the_explanation() {
+    let mut a = with_content(script("Aufgabe."));
+    answer(&mut a, "b: 4294967295\n", vec![]);
+    let (s, _) = render(&a, 120, 30);
+    wants(&s, &["b: 4294967295", "Im Skript:", "b: 255", "Skript", "Das char wird zu int erweitert."]);
+}
+
+#[test]
+fn result_says_when_the_output_matches_the_script() {
+    let mut a = with_content(script("Aufgabe."));
+    answer(&mut a, "b: 255  \n\n", vec![]);
+    let (s, _) = render(&a, 120, 30);
+    wants(&s, &["stimmt mit dem Skript überein", "Das char wird zu int erweitert."]);
+    assert!(!s.contains("Im Skript:"), "{s}");
+}
+
+#[test]
+fn empty_script_parts_leave_no_headings() {
+    let mut c = script("Aufgabe.");
+    c.expected.insert("p.c".into(), String::new());
+    c.explain = String::new();
+    let mut a = with_content(c);
+    answer(&mut a, "b: 255\n", vec![]);
+    let (s, _) = render(&a, 120, 30);
+    assert!(!s.contains("Skript") && !s.contains("Im Skript"), "{s}");
+}
+
+#[test]
+fn a_crash_is_said_in_german() {
+    let mut a = app();
+    answer_with(&mut a, Outcome { run: Some(Ran { code: Some(11 << 8), ..ran("") }), ..Outcome::default() });
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Absturz: Speicherzugriff", "(keine Ausgabe)"]);
+}
+
+#[test]
+fn a_link_error_names_the_symbol_without_paths() {
+    let mut a = app();
+    let raw = "C:\\build\\ccX.o:p.c:(.text+0x1a): undefined reference to `foo'\ncollect2: error: ld returned 1 exit status\n";
+    answer_with(&mut a, Outcome { raw_error: Some(raw.into()), ..Outcome::default() });
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Verlinkt nicht", "foo"]);
+    assert!(!s.contains("C:\\build") && !s.contains("ld returned") && !s.contains("Kompiliert nicht"), "{s}");
+}
+
+#[test]
+fn cut_output_is_counted_and_control_characters_are_visible() {
+    let mut a = app();
+    answer_with(&mut a, Outcome { run: Some(Ran { omitted: 1200, ..ran("a\u{1b}[0mb\tc\n") }), ..Outcome::default() });
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Zeilen weggelassen"]);
+    assert!(!s.contains('\u{1b}'), "no raw escape reaches the terminal");
+}
+
+#[test]
+fn a_program_that_reads_input_says_the_input_was_empty() {
+    let src = FakeSource::with(&[("04.07a_x", "p.c", "#include <stdio.h>\nint main(void){int n; scanf(\"%d\", &n); printf(\"%d\\n\", n);}\n")]);
+    let mut a = app_on(src, MemContent::default());
+    answer(&mut a, "0\n", vec![]);
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["liest Eingabe – hier leer"]);
+}
+
+#[test]
+fn new_folders_are_counted_in_the_title() {
+    let src = files();
+    let mut a = app_on(src.clone(), MemContent::default());
+    src.put("05.07a_neu", "p.c", "int main(void){}");
+    a.rescan();
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["+1 neu"]);
+}
+
+#[test]
+fn hints_show_in_the_footer() {
+    let mut a = app();
+    a.on_key(Key::PageUp);
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Anfang", "F1 Hilfe"]);
+}
+
+#[test]
+fn an_empty_main_shows_the_gap_hint_instead_of_a_bare_question() {
+    let src = FakeSource::with(&[("04.07a_x", "p.c", "#include <stdio.h>\n\nint main(void)\n{\n    // hier schreiben\n}\n")]);
+    let a = app_on(src, MemContent::default());
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Was gibt es aus?", "Hier fehlt Code"]);
+}
+
+#[test]
+fn long_code_lines_end_in_an_ellipsis() {
+    let src = FakeSource::with(&[("04.07a_x", "p.c", &format!("int main(void) {{ /* {} */ }}\n", "x".repeat(200)))]);
+    let a = app_on(src, MemContent::default());
+    let (s, _) = render(&a, 120, 24);
+    assert!(s.contains('…'), "{s}");
+}
+
+#[test]
+fn the_pane_under_the_pointer_gets_the_wheel() {
+    let a = app();
+    let (_, hits) = render(&a, 120, 24);
+    let (cx, cy) = (hits.code.x + 2, hits.code.y + 2);
+    let (px, py) = (hits.panel.x + 2, hits.panel.y + 2);
+    assert_eq!(hits.wheel(cx, cy, false), Some(Key::CodeDown));
+    assert_eq!(hits.wheel(px, py, true), Some(Key::Up));
+    assert_eq!(hits.wheel(0, 0, true), None);
 }

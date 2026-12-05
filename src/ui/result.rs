@@ -1,0 +1,276 @@
+//! The result panel's text: output, his prediction, warnings, what the script says.
+//! Built as styled lines, wrapped to the panel width; scrolling is the panel's business.
+
+use super::wrap::wrap_line;
+use super::{bold, dim};
+use crate::app::{App, FileResult};
+use crate::compare::{Comparison, Verdict};
+use crate::content::Content;
+use crate::diag::{Diag, Kind};
+use crate::exec::{Outcome, Ran, TIMEOUT};
+use crate::present::{self, crash_text, omitted_note, reads_stdin, strip_paths, visible_controls};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+
+/// Lines of output shown; the rest is counted in the dim `… N Zeilen weggelassen`.
+const MAX_LINES: usize = 500;
+
+fn red() -> Style {
+    Style::default().fg(Color::Red)
+}
+
+fn yellow() -> Style {
+    Style::default().fg(Color::Yellow)
+}
+
+/// Everything below the panel's top, wrapped to `width`.
+pub fn lines(app: &App, r: &FileResult, file: &str, width: usize) -> Vec<Line<'static>> {
+    let mut out: Vec<Line<'static>> = Vec::new();
+    body(&mut out, app, r);
+    script(&mut out, app.content.as_ref(), file, r.outcome.run.as_ref().filter(|_| r.outcome.compiled()).map(|x| x.stdout.as_str()));
+    out.into_iter().flat_map(|l| wrap_line(l, width)).collect()
+}
+
+fn section(lines: &mut Vec<Line<'static>>, title: &str, right: Option<Span<'static>>) {
+    if !lines.is_empty() {
+        lines.push(Line::default());
+    }
+    let mut spans = vec![Span::styled(title.to_string(), bold())];
+    if let Some(r) = right {
+        spans.push(Span::raw("   "));
+        spans.push(r);
+    }
+    lines.push(Line::from(spans));
+}
+
+fn body(lines: &mut Vec<Line<'static>>, app: &App, r: &FileResult) {
+    let o: &Outcome = &r.outcome;
+    if let Some(p) = &o.problem {
+        section(lines, "Ging nicht", None);
+        lines.push(Line::from(Span::styled(strip_paths(p), red())));
+        return;
+    }
+    if !o.compiled() {
+        failed_build(lines, o);
+        return;
+    }
+    let Some(run) = &o.run else { return };
+    section(lines, "Ausgabe", Some(exit_span(run)));
+    output(lines, run, r.comparison.as_ref());
+    if reads_stdin(&app.code) {
+        lines.push(Line::from(Span::styled("liest Eingabe – hier leer", dim())));
+    }
+    if !run.stderr.trim().is_empty() {
+        lines.extend(run.stderr.lines().map(|l| Line::from(Span::styled(visible_controls(&strip_paths(l)), red()))));
+    }
+    if let Some(c) = &r.comparison {
+        let verdict = match c.verdict() {
+            Verdict::Exact => Span::styled("stimmt", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+            v => Span::styled(v.text(), yellow()),
+        };
+        section(lines, "Deine Vorhersage", Some(verdict));
+        lines.push(Line::from(prediction_spans(&r.prediction, &c.predicted)));
+    }
+    warnings(lines, &o.diags);
+}
+
+fn failed_build(lines: &mut Vec<Line<'static>>, o: &Outcome) {
+    let links = o.raw_error.as_deref().map(present::link_issues).unwrap_or_default();
+    if !links.is_empty() {
+        section(lines, "Verlinkt nicht", None);
+        lines.extend(links.iter().map(|i| Line::from(Span::styled(i.text(), red()))));
+    } else {
+        section(lines, "Kompiliert nicht", None);
+        diags(lines, &o.diags, Kind::Error);
+        if let Some(raw) = &o.raw_error {
+            lines.extend(present::raw_lines(raw).into_iter().map(|l| Line::from(Span::styled(l, dim()))));
+        }
+    }
+    warnings(lines, &o.diags);
+}
+
+fn exit_span(run: &Ran) -> Span<'static> {
+    match run.code {
+        Some(0) => Span::styled(format!("Exit 0 · {} ms", run.millis), dim()),
+        Some(c) => match crash_text(c) {
+            Some(t) => Span::styled(format!("{t} · {} ms", run.millis), red()),
+            None => Span::styled(format!("Exit {c} · {} ms", run.millis), yellow()),
+        },
+        None => Span::styled(format!("nach {} s gestoppt", TIMEOUT.as_secs()), yellow()),
+    }
+}
+
+/// The real output; words he did not predict are underlined in yellow. The marks are byte
+/// ranges of the raw text, so control characters are made visible per piece.
+fn output(lines: &mut Vec<Line<'static>>, run: &Ran, cmp: Option<&Comparison>) {
+    if run.stdout.is_empty() {
+        lines.push(Line::from(Span::styled("(keine Ausgabe)", dim())));
+        return;
+    }
+    let miss = yellow().add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
+    let total = run.stdout.lines().count();
+    for (i, text) in run.stdout.lines().take(MAX_LINES).enumerate() {
+        let mut spans = Vec::new();
+        let mut at = 0;
+        for w in cmp.into_iter().flat_map(|c| c.actual.iter()).filter(|w| w.line == i && !w.hit) {
+            spans.push(Span::raw(visible_controls(&text[at..w.start])));
+            spans.push(Span::styled(visible_controls(&text[w.start..w.end]), miss));
+            at = w.end;
+        }
+        spans.push(Span::raw(visible_controls(&text[at..])));
+        lines.push(Line::from(spans));
+    }
+    let omitted = run.omitted + total.saturating_sub(MAX_LINES);
+    if omitted > 0 {
+        lines.push(Line::from(Span::styled(omitted_note(omitted), dim())));
+    }
+    if !run.stdout.ends_with('\n') && omitted == 0 {
+        lines.push(Line::from(Span::styled("(ohne Zeilenumbruch am Ende)", dim())));
+    }
+}
+
+/// His words as he typed them, spaces kept; each word green when it appears in the output.
+fn prediction_spans(text: &str, words: &[(String, bool)]) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut seen = 0;
+    let mut buf = String::new();
+    let mut in_word = false;
+    let mut flush = |buf: &mut String, word: bool, out: &mut Vec<Span<'static>>| {
+        if buf.is_empty() {
+            return;
+        }
+        let text = std::mem::take(buf);
+        if word {
+            let hit = words.get(seen).is_none_or(|w| w.1);
+            seen += 1;
+            let st = if hit { Style::default().fg(Color::Green) } else { red().add_modifier(Modifier::CROSSED_OUT) };
+            out.push(Span::styled(text, st));
+        } else {
+            out.push(Span::raw(text));
+        }
+    };
+    for c in text.chars() {
+        if c.is_whitespace() == in_word {
+            flush(&mut buf, in_word, &mut out);
+            in_word = !in_word;
+        }
+        buf.push(c);
+    }
+    flush(&mut buf, in_word, &mut out);
+    out
+}
+
+fn warnings(lines: &mut Vec<Line<'static>>, all: &[Diag]) {
+    let n = distinct(all, Kind::Warning).len();
+    if n > 0 {
+        section(lines, if n == 1 { "Warnung" } else { "Warnungen" }, None);
+        diags(lines, all, Kind::Warning);
+    }
+}
+
+/// gcc repeats a warning for every use; each distinct one is shown once.
+fn distinct(all: &[Diag], kind: Kind) -> Vec<&Diag> {
+    let mut out: Vec<&Diag> = Vec::new();
+    for d in all.iter().filter(|d| d.kind == kind) {
+        if !out.iter().any(|o| o.line == d.line && o.message == d.message && o.flag == d.flag) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+fn diags(lines: &mut Vec<Line<'static>>, all: &[Diag], kind: Kind) {
+    let color = if kind == Kind::Error { red() } else { yellow() };
+    for d in distinct(all, kind) {
+        let mut spans = vec![Span::styled(format!("Z. {}  ", d.line), color), Span::raw(strip_paths(&d.message))];
+        if let Some(fl) = &d.flag {
+            spans.push(Span::styled(format!("  {fl}"), dim()));
+        }
+        lines.push(Line::from(spans));
+    }
+}
+
+/// Output without trailing blanks, so gcc and clang runs compare on content.
+pub fn normalized(s: &str) -> Vec<&str> {
+    let mut v: Vec<&str> = s.lines().map(str::trim_end).collect();
+    while v.last().is_some_and(|l| l.is_empty()) {
+        v.pop();
+    }
+    v
+}
+
+/// What the script printed for `file`, when it printed anything.
+fn expected<'a>(c: &'a Content, file: &str) -> Option<&'a str> {
+    c.expected.get(file).map(String::as_str).filter(|w| !w.trim().is_empty())
+}
+
+/// The script's own words: whether its output matches, and its explanation. Each part is
+/// left out when the content has nothing for it.
+fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdout: Option<&str>) {
+    let Some(c) = c else { return };
+    if let (Some(want), Some(out)) = (expected(c, file), stdout) {
+        lines.push(Line::default());
+        if normalized(want) == normalized(out) {
+            lines.push(Line::from(Span::styled("stimmt mit dem Skript überein", dim())));
+        } else {
+            lines.push(Line::from(Span::styled("Im Skript:", dim())));
+            lines.extend(want.lines().map(|l| Line::from(visible_controls(l))));
+        }
+    }
+    if !c.explain.trim().is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::from(Span::styled("Skript", bold())));
+        lines.extend(c.explain.trim_end().lines().map(|l| Line::from(l.to_string())));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(lines: &[Line]) -> Vec<String> {
+        lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
+    }
+
+    fn content(expected: &str, explain: &str) -> Content {
+        let mut c = Content { explain: explain.into(), ..Content::default() };
+        c.expected.insert("p.c".into(), expected.into());
+        c
+    }
+
+    #[test]
+    fn the_script_part_says_only_what_there_is() {
+        let mut l = Vec::new();
+        script(&mut l, Some(&content("", "")), "p.c", Some("x\n"));
+        assert!(l.is_empty(), "empty expected and empty explain: nothing");
+        script(&mut l, Some(&content("  \n", "Warum.")), "p.c", Some("x\n"));
+        assert_eq!(text(&l), ["", "Skript", "Warum."], "blank expected counts as absent");
+        let mut l = Vec::new();
+        script(&mut l, Some(&content("a: 1  \n\n", "")), "p.c", Some("a: 1\n"));
+        assert_eq!(text(&l), ["", "stimmt mit dem Skript überein"]);
+        let mut l = Vec::new();
+        script(&mut l, Some(&content("a: 1", "")), "p.c", Some("a: 2\n"));
+        assert_eq!(text(&l), ["", "Im Skript:", "a: 1"]);
+        let mut l = Vec::new();
+        script(&mut l, Some(&content("a: 1", "")), "q.c", Some("a: 2\n"));
+        assert!(l.is_empty(), "no entry for this file");
+    }
+
+    #[test]
+    fn the_prediction_keeps_his_spaces() {
+        let words = vec![("a".to_string(), true), ("b".to_string(), false), ("c".to_string(), true)];
+        let spans = prediction_spans("a  b c", &words);
+        let t: Vec<&str> = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(t, ["a", "  ", "b", " ", "c"]);
+        assert_eq!(spans[0].style.fg, Some(Color::Green));
+        assert_eq!(spans[2].style.fg, Some(Color::Red));
+    }
+
+    #[test]
+    fn repeated_warnings_are_shown_once() {
+        let w = Diag { kind: Kind::Warning, line: 3, col: 1, message: "unused".into(), flag: Some("-Wunused".into()) };
+        let mut l = Vec::new();
+        warnings(&mut l, &[w.clone(), w.clone(), Diag { col: 9, ..w.clone() }]);
+        assert_eq!(text(&l), ["Warnung", "Z. 3  unused  -Wunused"], "same line and message, other column: one");
+    }
+}

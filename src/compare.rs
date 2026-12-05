@@ -30,6 +30,42 @@ impl Comparison {
     }
 }
 
+/// How his prediction relates to the output, by line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Exact,
+    /// The first output line (1-based) with a word he did not predict, and he wrote something else there.
+    Differs(usize),
+    /// Everything he wrote was right but the output goes on: from this line (1-based) he left it out.
+    Missing(usize),
+}
+
+impl Verdict {
+    /// `stimmt`, `Zeile 2 anders`, `Zeile 2 fehlt`.
+    pub fn text(self) -> String {
+        match self {
+            Verdict::Exact => "stimmt".into(),
+            Verdict::Differs(n) => format!("Zeile {n} anders"),
+            Verdict::Missing(n) => format!("Zeile {n} fehlt"),
+        }
+    }
+}
+
+impl Comparison {
+    pub fn verdict(&self) -> Verdict {
+        if self.exact() {
+            return Verdict::Exact;
+        }
+        let all_predicted_hit = self.predicted.iter().all(|w| w.1);
+        match self.actual.iter().find(|w| !w.hit) {
+            Some(w) if all_predicted_hit => Verdict::Missing(w.line + 1),
+            Some(w) => Verdict::Differs(w.line + 1),
+            // He wrote extra words after everything the program printed.
+            None => Verdict::Differs(self.actual.last().map_or(1, |w| w.line + 1)),
+        }
+    }
+}
+
 /// Above this many words per side the comparison is skipped (quadratic table).
 const MAX_WORDS: usize = 2000;
 
@@ -122,5 +158,19 @@ mod tests {
         assert!(compare("", "").exact());
         assert!(!compare("", "x").exact());
         assert!(!compare("x", "").exact());
+    }
+}
+
+#[cfg(test)]
+mod verdict_tests {
+    use super::*;
+
+    #[test]
+    fn verdicts_name_the_line() {
+        assert_eq!(compare("a 1 b 2", "a 1\nb 2\n").verdict().text(), "stimmt");
+        assert_eq!(compare("a 1 b 3", "a 1\nb 2\n").verdict(), Verdict::Differs(2));
+        assert_eq!(compare("a 1", "a 1\nb 2\n").verdict().text(), "Zeile 2 fehlt");
+        assert_eq!(compare("a 1 b 2 c", "a 1\nb 2\n").verdict(), Verdict::Differs(2), "extra words");
+        assert_eq!(compare("x", "a\n").verdict(), Verdict::Differs(1));
     }
 }

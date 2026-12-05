@@ -1,0 +1,188 @@
+//! Course material for an example (task text, the script's output, figures). Kept out of git:
+//! it lives in `<home>/content` or `<repo>/content` as `<example folder>.json`.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Figure {
+    pub page: u32,
+    pub caption: String,
+    /// Relative to the folder of the content file.
+    pub file: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Content {
+    pub id: String,
+    pub label: String,
+    pub section: String,
+    pub page: u32,
+    /// Paragraphs separated by a blank line.
+    pub task: String,
+    /// What the script's own run printed, by file name.
+    pub expected: BTreeMap<String, String>,
+    pub explain: String,
+    pub figures: Vec<Figure>,
+}
+
+pub trait ContentSource {
+    fn get(&self, id: &str) -> Option<Content>;
+    /// The folder the content for `id` was found in (figure files are relative to it).
+    fn dir_of(&self, id: &str) -> Option<PathBuf>;
+    /// The file name of a content file for `id` that exists but does not parse.
+    fn error(&self, _id: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Looks in each dir in turn; the first one with `<id>.json` wins.
+pub struct FsContent {
+    pub dirs: Vec<PathBuf>,
+}
+
+impl FsContent {
+    fn found(&self, id: &str) -> Option<(PathBuf, Content)> {
+        self.dirs.iter().find_map(|d| {
+            let text = std::fs::read_to_string(d.join(format!("{id}.json"))).ok()?;
+            let c = serde_json::from_str(&text).ok()?;
+            Some((d.clone(), c))
+        })
+    }
+}
+
+impl ContentSource for FsContent {
+    fn get(&self, id: &str) -> Option<Content> {
+        self.found(id).map(|f| f.1)
+    }
+
+    fn dir_of(&self, id: &str) -> Option<PathBuf> {
+        self.found(id).map(|f| f.0)
+    }
+
+    fn error(&self, id: &str) -> Option<String> {
+        if self.found(id).is_some() {
+            return None;
+        }
+        let name = format!("{id}.json");
+        self.dirs.iter().any(|d| d.join(&name).is_file()).then_some(name)
+    }
+}
+
+/// Nothing at all.
+pub struct NoContent;
+
+impl ContentSource for NoContent {
+    fn get(&self, _: &str) -> Option<Content> {
+        None
+    }
+
+    fn dir_of(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+}
+
+#[cfg(test)]
+pub mod fake {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    /// In-memory content, shared between clones.
+    #[derive(Clone, Default)]
+    pub struct MemContent {
+        map: Rc<RefCell<HashMap<String, (PathBuf, Content)>>>,
+        broken: Rc<RefCell<HashMap<String, String>>>,
+    }
+
+    impl MemContent {
+        pub fn put_broken(&self, id: &str, file: &str) {
+            self.broken.borrow_mut().insert(id.into(), file.into());
+        }
+
+        pub fn put(&self, id: &str, dir: &str, c: Content) {
+            self.map.borrow_mut().insert(id.into(), (PathBuf::from(dir), c));
+        }
+    }
+
+    impl ContentSource for MemContent {
+        fn get(&self, id: &str) -> Option<Content> {
+            self.map.borrow().get(id).map(|e| e.1.clone())
+        }
+
+        fn dir_of(&self, id: &str) -> Option<PathBuf> {
+            self.map.borrow().get(id).map(|e| e.0.clone())
+        }
+
+        fn error(&self, id: &str) -> Option<String> {
+            self.broken.borrow().get(id).cloned()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pp-content-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn missing_file_is_none() {
+        let src = FsContent { dirs: vec![tmp("missing")] };
+        assert_eq!(src.get("04.06i_x"), None);
+        assert_eq!(src.dir_of("04.06i_x"), None);
+    }
+
+    #[test]
+    fn partial_json_parses() {
+        let d = tmp("partial");
+        std::fs::write(d.join("a.json"), r#"{"id":"a","task":"t1\n\nt2","figures":[{"file":"a-1.png"}]}"#).unwrap();
+        let c = FsContent { dirs: vec![d.clone()] }.get("a").unwrap();
+        assert_eq!(c.task, "t1\n\nt2");
+        assert_eq!(c.page, 0);
+        assert!(c.expected.is_empty() && c.explain.is_empty());
+        assert_eq!(c.figures[0].file, "a-1.png");
+    }
+
+    #[test]
+    fn broken_json_is_none() {
+        let d = tmp("broken");
+        std::fs::write(d.join("a.json"), "{ nope").unwrap();
+        let src = FsContent { dirs: vec![d] };
+        assert_eq!(src.get("a"), None);
+        assert_eq!(src.error("a").as_deref(), Some("a.json"), "a broken file is reported by name");
+        assert_eq!(src.error("missing"), None, "no file is not an error");
+    }
+
+    #[test]
+    fn a_good_file_in_a_later_dir_is_no_error() {
+        let (one, two) = (tmp("err-one"), tmp("err-two"));
+        std::fs::write(one.join("a.json"), "{ nope").unwrap();
+        std::fs::write(two.join("a.json"), r#"{"task":"ok"}"#).unwrap();
+        let src = FsContent { dirs: vec![one, two] };
+        assert_eq!(src.get("a").unwrap().task, "ok");
+        assert_eq!(src.error("a"), None);
+    }
+
+    #[test]
+    fn first_dir_wins() {
+        let (one, two) = (tmp("first"), tmp("second"));
+        std::fs::write(one.join("a.json"), r#"{"task":"one"}"#).unwrap();
+        std::fs::write(two.join("a.json"), r#"{"task":"two"}"#).unwrap();
+        std::fs::write(two.join("b.json"), r#"{"task":"only two"}"#).unwrap();
+        let src = FsContent { dirs: vec![one.clone(), two.clone()] };
+        assert_eq!(src.get("a").unwrap().task, "one");
+        assert_eq!(src.dir_of("a"), Some(one));
+        assert_eq!(src.get("b").unwrap().task, "only two");
+        assert_eq!(src.dir_of("b"), Some(two));
+    }
+}

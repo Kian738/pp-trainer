@@ -34,7 +34,11 @@ pub fn parse(stderr: &str) -> Vec<Diag> {
             flag = Some(message[open + 2..message.len() - 1].to_string());
             message.truncate(open);
         }
-        out.push(Diag { kind, line: ln, col, message, flag });
+        // gcc prints some warnings twice (once per pass); absolute paths are noise.
+        let d = Diag { kind, line: ln, col, message: crate::present::strip_paths(&message), flag };
+        if !out.contains(&d) {
+            out.push(d);
+        }
     }
     out
 }
@@ -80,6 +84,14 @@ F:\\Coding\\Programmierpraktikum\\04.06i_integer_promotion\\p.c:6:18: warning: o
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].kind, d[0].line), (Kind::Error, 8));
         assert_eq!(d[0].flag, None);
+    }
+
+    #[test]
+    fn repeated_warnings_show_once_and_paths_are_short() {
+        let one = "p.c:6:18: warning: x in F:\\a\\b.h [-Wx]\n";
+        let d = parse(&format!("{one}{one}"));
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].message, "x in b.h");
     }
 
     #[test]

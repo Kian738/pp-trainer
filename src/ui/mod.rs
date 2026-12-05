@@ -2,8 +2,12 @@
 
 mod code;
 mod panel;
+mod result;
+mod task;
+mod wrap;
 
 use crate::app::{App, Key, Phase};
+use crate::figures::Gallery;
 use crate::schedule::{self, Grade};
 use chrono::NaiveDate;
 use ratatui::Frame;
@@ -12,8 +16,35 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 
-/// Clickable areas of the last frame: a click there acts like the key.
-pub type Hits = Vec<(Rect, Key)>;
+/// Clickable areas of the last frame.
+#[derive(Debug, Clone, Default)]
+pub struct Hits {
+    /// A click there acts like the key.
+    pub buttons: Vec<(Rect, Key)>,
+    pub code: Rect,
+    pub panel: Rect,
+}
+
+fn inside(r: Rect, x: u16, y: u16) -> bool {
+    x >= r.x && x < r.right() && y >= r.y && y < r.bottom()
+}
+
+impl Hits {
+    pub fn click(&self, x: u16, y: u16) -> Option<Key> {
+        self.buttons.iter().find(|(r, _)| inside(*r, x, y)).map(|h| h.1)
+    }
+
+    /// The key a wheel turn at this point stands for: the pane under the pointer scrolls.
+    pub fn wheel(&self, x: u16, y: u16, up: bool) -> Option<Key> {
+        if inside(self.code, x, y) {
+            Some(if up { Key::CodeUp } else { Key::CodeDown })
+        } else if inside(self.panel, x, y) {
+            Some(if up { Key::Up } else { Key::Down })
+        } else {
+            None
+        }
+    }
+}
 
 pub(crate) fn dim() -> Style {
     Style::default().add_modifier(Modifier::DIM)
@@ -28,22 +59,29 @@ pub(crate) const ACCENT: Color = Color::Cyan;
 /// Below this width the panel goes under the code.
 const WIDE: u16 = 100;
 
+/// Without inline figures (tests, and terminals that cannot draw images).
 pub fn draw(f: &mut Frame, app: &App) -> Hits {
+    draw_with(f, app, &mut Gallery::off())
+}
+
+pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
     let area = f.area();
     let rows = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(4), Constraint::Length(1)])
         .split(area);
     f.render_widget(Paragraph::new(progress_line(app, rows[0].width)), rows[0]);
-    let mut hits = Hits::new();
+    let mut hits = Hits::default();
     if app.phase == Phase::Done {
         f.render_widget(Paragraph::new(Line::from(Span::styled(" pp", bold()))), rows[1]);
         panel::done(f, app, rows[2]);
     } else {
         f.render_widget(Paragraph::new(title_line(app)), rows[1]);
         let dir = if area.width >= WIDE { Direction::Horizontal } else { Direction::Vertical };
-        let split = [Constraint::Percentage(55), Constraint::Percentage(45)];
+        let split = [Constraint::Percentage(50), Constraint::Percentage(50)];
         let main = Layout::default().direction(dir).constraints(split).split(rows[2]);
         code::draw(f, app, main[0]);
-        panel::draw(f, app, main[1]);
+        panel::draw(f, app, gallery, main[1]);
+        hits.code = main[0];
+        hits.panel = main[1];
     }
     footer(f, app, rows[3], &mut hits);
     if app.help {
@@ -79,6 +117,9 @@ fn title_line(app: &App) -> Line<'static> {
     ];
     if let Some(s) = status(app) {
         spans.push(Span::styled(format!("   {s}"), dim()));
+    }
+    if !app.pending_new.is_empty() {
+        spans.push(Span::styled(format!("   +{} neu", app.pending_new.len()), dim()));
     }
     if let Some(n) = &app.notice {
         spans.push(Span::styled(format!("   {n}"), Style::default().fg(Color::Green)));
@@ -119,47 +160,55 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         let r = Rect { x, y: area.y, width: w.min(area.right().saturating_sub(x)), height: 1 };
         f.render_widget(Paragraph::new(line), r);
         if let Some(k) = k {
-            hits.push((r, k));
+            hits.buttons.push((r, k));
         }
-        x += w + 4;
+        x += w + 3;
     };
+    let enter = |text: String| vec![Span::styled("Enter", key), Span::raw(format!(": {text}"))];
     match app.phase {
-        Phase::Predict => put(f, vec![Span::styled("Enter", key), Span::raw("  ausführen")], Some(Key::Enter), hits),
+        Phase::Predict if app.enter_edits() => put(f, enter("im Editor ergänzen".into()), Some(Key::Enter), hits),
+        Phase::Predict => put(f, enter("ausführen".into()), Some(Key::Enter), hits),
         Phase::Running => put(f, vec![Span::styled("läuft …", dim())], None, hits),
-        Phase::Result => match app.next_unrun().and_then(|i| app.current().map(|e| e.files[i].clone())) {
-            Some(next) => {
-                put(f, vec![Span::styled("Enter", key), Span::raw(format!("  weiter mit {next}"))], Some(Key::Enter), hits);
-                put(f, vec![Span::styled("← →", key), Span::raw("  bewerten")], None, hits);
-            }
-            None => {
-                let pick = app.suggested();
-                let button = |label: &'static str, g: Grade| {
-                    if g == pick {
-                        vec![Span::styled(format!(" {label} "), key.add_modifier(Modifier::REVERSED)), Span::styled(" Enter", dim())]
-                    } else {
-                        vec![Span::styled(format!(" {label} "), key)]
-                    }
-                };
-                put(f, button("← nochmal", Grade::Nochmal), Some(Key::Left), hits);
-                put(f, button("gewusst →", Grade::Gewusst), Some(Key::Right), hits);
-            }
-        },
+        Phase::Result => {
+            // The same three things in the same places, whatever the result says.
+            put(f, vec![Span::styled("← nochmal", key)], Some(Key::Left), hits);
+            put(f, vec![Span::styled("gewusst →", key)], Some(Key::Right), hits);
+            let next = app.next_unrun().and_then(|i| app.current().map(|e| e.files[i].clone()));
+            let what = match next {
+                Some(file) => format!("weiter mit {file}"),
+                None => match app.suggested() {
+                    Grade::Nochmal => "nochmal".into(),
+                    Grade::Gewusst => "gewusst".into(),
+                },
+            };
+            put(f, enter(what), Some(Key::Enter), hits);
+        }
         Phase::Done => put(f, vec![Span::styled("Esc", key), Span::raw("  beenden")], Some(Key::Quit), hits),
+    }
+    if let Some(h) = &app.hint {
+        put(f, vec![Span::styled(h.clone(), dim())], None, hits);
     }
     let hint = Line::from(Span::styled("F1 Hilfe ", dim())).right_aligned();
     let hint_area = Rect { x: area.right().saturating_sub(10), width: 10.min(area.width), ..area };
+    // The right-hand "F1 Hilfe" wins over a hint that would run into it.
+    f.render_widget(Clear, hint_area);
     f.render_widget(Paragraph::new(hint), hint_area);
-    hits.push((hint_area, Key::Help));
+    hits.buttons.push((hint_area, Key::Help));
 }
 
 const HELP: &[(&str, &str)] = &[
-    ("Enter", "ausführen · weiter · Vorschlag nehmen"),
+    ("Enter", "ausführen · im Editor ergänzen · Vorschlag"),
     ("← / n", "nochmal (kommt nach 3, 10, 30 Tagen)"),
     ("→ / g", "gewusst"),
     ("Tab", "nächste Datei im Ordner"),
     ("Bild↑ Bild↓", "voriges / nächstes Beispiel"),
-    ("↑ ↓  Mausrad", "Code scrollen"),
+    ("↑ ↓  Mausrad", "rechte Spalte scrollen"),
+    ("Umschalt+↑ ↓", "rechte Spalte seitenweise"),
+    ("Alt+↑ ↓", "Code scrollen (Mausrad über dem Code)"),
     ("Strg+E", "Datei in VS Code öffnen"),
+    ("F2", "nächste Abbildung · danach öffnen"),
+    ("Umschalt+F2", "Abbildung in voller Größe öffnen"),
+    ("Strg+← →", "Wort springen (auch Alt+B / F)"),
     ("Strg+Rücktaste", "Wort löschen"),
     ("Strg+U", "Vorhersage leeren"),
     ("Speichern", "in VS Code: läuft sofort neu"),
@@ -167,7 +216,7 @@ const HELP: &[(&str, &str)] = &[
 ];
 
 fn help(f: &mut Frame, area: Rect) {
-    let w = 58.min(area.width);
+    let w = 62.min(area.width);
     let h = (HELP.len() as u16 + 2).min(area.height);
     let r = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
     let lines: Vec<Line> = HELP

@@ -1,0 +1,149 @@
+//! The task text next to the code: where it comes from, the text, the figures. Built as one
+//! list of lines so the panel can scroll it; figure slots are reserved rows the image is
+//! drawn over.
+
+use super::wrap::clip_spans;
+use super::{dim, wrap};
+use crate::app::App;
+use crate::content::Content;
+use crate::figures::Gallery;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use std::path::PathBuf;
+
+/// Word-wraps `text` to `width` columns. Line breaks stay; blank lines are paragraph breaks.
+pub fn wrap(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    text.trim_end()
+        .lines()
+        .flat_map(|raw| {
+            let words = Line::from(Span::styled(raw.split_whitespace().collect::<Vec<_>>().join(" "), style));
+            wrap::wrap_line(words, width)
+        })
+        .collect()
+}
+
+/// "4.6 Funktion printf zur Textausgabe · S. 95", from whatever of the two is known.
+pub fn source_line(c: &Content) -> Option<String> {
+    let page = (c.page > 0).then(|| format!("S. {}", c.page));
+    match (c.section.trim(), page) {
+        ("", None) => None,
+        ("", Some(p)) => Some(p),
+        (s, None) => Some(s.to_string()),
+        (s, Some(p)) => Some(format!("{s} · {p}")),
+    }
+}
+
+/// Reserved rows for one figure: the caption line at `start`, then `rows` rows for the image.
+pub struct Slot {
+    pub start: usize,
+    pub cols: u16,
+    pub rows: u16,
+    pub path: PathBuf,
+}
+
+pub struct Task {
+    pub lines: Vec<Line<'static>>,
+    /// First line of each paragraph.
+    pub paras: Vec<usize>,
+    /// Figures that are drawn, in order of appearance.
+    pub slots: Vec<Slot>,
+    /// Where the text ends and the figures begin.
+    pub text_len: usize,
+}
+
+/// Source, task and figures. `rows` is the height of the area, which no figure may exceed.
+pub fn build(app: &App, gallery: &mut Gallery, width: usize, rows: usize) -> Task {
+    let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), text_len: 0 };
+    let Some(c) = &app.content else {
+        if let Some(file) = &app.content_error {
+            t.lines.push(Line::from(Span::styled(format!("Inhalt fehlerhaft: {file}"), dim())));
+            t.lines.push(Line::default());
+            t.text_len = t.lines.len();
+        }
+        return t;
+    };
+    if let Some(s) = source_line(c) {
+        t.lines.extend(wrap(&s, width, dim()));
+    }
+    t.lines.extend(wrap(&c.task, width, Style::default()));
+    let n = c.figures.len();
+    let inline = gallery.active();
+    if n > 0 && !inline {
+        let hint = if n == 1 { "Abbildung · F2 öffnet".to_string() } else { format!("{n} Abbildungen · F2 öffnet") };
+        t.lines.push(Line::from(Span::styled(hint, dim())));
+    }
+    if !t.lines.is_empty() {
+        t.lines.push(Line::default());
+    }
+    t.text_len = t.lines.len();
+    if !inline {
+        t.paras = paragraph_starts(&t.lines);
+        return t;
+    }
+    let max_rows = rows.saturating_sub(2).min(u16::MAX as usize) as u16;
+    for (i, fig) in c.figures.iter().enumerate() {
+        let name = if n == 1 { "Abbildung".to_string() } else { format!("Abbildung {}/{n}", i + 1) };
+        let mut caption = vec![name];
+        if fig.page > 0 {
+            caption.push(format!("S. {}", fig.page));
+        }
+        if !fig.caption.trim().is_empty() {
+            caption.push(fig.caption.trim().to_string());
+        }
+        let path = app.figure_path(i);
+        let size = path.as_ref().filter(|_| max_rows >= 3).and_then(|p| gallery.size(p, (width.min(u16::MAX as usize) as u16, max_rows)));
+        let start = t.lines.len();
+        match (size, path) {
+            (Some((cols, rows)), Some(path)) => {
+                t.lines.push(Line::from(clip_spans(vec![Span::styled(caption.join(" · "), dim())], width)));
+                t.lines.extend(std::iter::repeat_n(Line::default(), rows as usize));
+                t.slots.push(Slot { start, cols, rows, path });
+            }
+            _ => {
+                caption.insert(1, "nicht darstellbar".into());
+                caption.push("Umschalt+F2 öffnet".into());
+                t.lines.push(Line::from(clip_spans(vec![Span::styled(caption.join(" · "), dim())], width)));
+            }
+        }
+        t.lines.push(Line::default());
+    }
+    t.paras = paragraph_starts(&t.lines[..t.text_len]);
+    t
+}
+
+/// Lines that start a block of text: not blank, and the line before is blank (or there is none).
+fn paragraph_starts(lines: &[Line]) -> Vec<usize> {
+    (0..lines.len()).filter(|&i| lines[i].width() > 0 && (i == 0 || lines[i - 1].width() == 0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(lines: &[Line]) -> Vec<String> {
+        lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
+    }
+
+    #[test]
+    fn wraps_words_and_keeps_paragraphs() {
+        let got = text(&wrap("aa bb cc\n\ndd", 5, Style::default()));
+        assert_eq!(got, ["aa bb", "cc", "", "dd"]);
+        assert_eq!(text(&wrap("abcdefgh", 3, Style::default())), ["abc", "def", "gh"]);
+    }
+
+    #[test]
+    fn source_line_uses_what_is_known() {
+        let mut c = Content { section: "4.6 printf".into(), page: 95, ..Content::default() };
+        assert_eq!(source_line(&c).unwrap(), "4.6 printf · S. 95");
+        c.section.clear();
+        assert_eq!(source_line(&c).unwrap(), "S. 95");
+        c.page = 0;
+        assert_eq!(source_line(&c), None);
+    }
+
+    #[test]
+    fn paragraphs_start_after_blank_lines() {
+        let lines = wrap("a\nb\n\nc\n\n\nd", 9, Style::default());
+        assert_eq!(paragraph_starts(&lines), [0, 3, 6]);
+    }
+}

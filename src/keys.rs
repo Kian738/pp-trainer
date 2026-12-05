@@ -10,9 +10,13 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
     }
     let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
     let alt = ev.modifiers.contains(KeyModifiers::ALT);
+    let shift = ev.modifiers.contains(KeyModifiers::SHIFT);
     Some(match ev.code {
         // AltGr on a German keyboard arrives as Ctrl+Alt: `\ { } [ ] @ | ~` are text.
         KeyCode::Char(c) if ctrl && alt => Key::Char(c),
+        // Terminals that send Alt as ESC prefix: ESC b / ESC f arrive as Alt+b / Alt+f.
+        KeyCode::Char('b') if alt => Key::WordLeft,
+        KeyCode::Char('f') if alt => Key::WordRight,
         KeyCode::Char('c') if ctrl => Key::Quit,
         KeyCode::Char('e') if ctrl => Key::Open,
         KeyCode::Char('u') if ctrl => Key::ClearLine,
@@ -25,10 +29,14 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
         KeyCode::Delete => Key::Delete,
         KeyCode::Enter => Key::Enter,
         KeyCode::Esc => Key::Quit,
-        KeyCode::Left if ctrl => Key::WordLeft,
-        KeyCode::Right if ctrl => Key::WordRight,
+        KeyCode::Left if ctrl || alt => Key::WordLeft,
+        KeyCode::Right if ctrl || alt => Key::WordRight,
         KeyCode::Left => Key::Left,
         KeyCode::Right => Key::Right,
+        KeyCode::Up if alt => Key::CodeUp,
+        KeyCode::Down if alt => Key::CodeDown,
+        KeyCode::Up if shift => Key::PanelPageUp,
+        KeyCode::Down if shift => Key::PanelPageDown,
         KeyCode::Up => Key::Up,
         KeyCode::Down => Key::Down,
         KeyCode::Home => Key::Home,
@@ -38,6 +46,10 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
         KeyCode::Tab => Key::Tab,
         KeyCode::BackTab => Key::BackTab,
         KeyCode::F(1) => Key::Help,
+        KeyCode::F(2) if shift => Key::OpenFigure,
+        KeyCode::F(2) => Key::Figure,
+        // Some terminals send Shift+F2 as F14.
+        KeyCode::F(14) => Key::OpenFigure,
         _ => return None,
     })
 }
@@ -56,6 +68,27 @@ mod tests {
         assert_eq!(k(KeyCode::Char('h'), KeyModifiers::CONTROL), Some(Key::DeleteWord));
         assert_eq!(k(KeyCode::Char('w'), KeyModifiers::CONTROL), Some(Key::DeleteWord));
         assert_eq!(k(KeyCode::Backspace, KeyModifiers::NONE), Some(Key::Backspace));
+    }
+
+    #[test]
+    fn f2_opens_a_figure() {
+        assert_eq!(k(KeyCode::F(2), KeyModifiers::NONE), Some(Key::Figure));
+    }
+
+    #[test]
+    fn scroll_and_word_keys() {
+        let (n, s, a, c) = (KeyModifiers::NONE, KeyModifiers::SHIFT, KeyModifiers::ALT, KeyModifiers::CONTROL);
+        assert_eq!(k(KeyCode::Up, n), Some(Key::Up));
+        assert_eq!(k(KeyCode::Down, s), Some(Key::PanelPageDown));
+        assert_eq!(k(KeyCode::Up, s), Some(Key::PanelPageUp));
+        assert_eq!(k(KeyCode::Up, a), Some(Key::CodeUp));
+        assert_eq!(k(KeyCode::Down, a), Some(Key::CodeDown));
+        assert_eq!(k(KeyCode::Left, c), Some(Key::WordLeft));
+        assert_eq!(k(KeyCode::Right, c), Some(Key::WordRight));
+        assert_eq!(k(KeyCode::Char('b'), a), Some(Key::WordLeft));
+        assert_eq!(k(KeyCode::Char('f'), a), Some(Key::WordRight));
+        assert_eq!(k(KeyCode::F(2), s), Some(Key::OpenFigure));
+        assert_eq!(k(KeyCode::F(14), n), Some(Key::OpenFigure));
     }
 
     #[test]

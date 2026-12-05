@@ -1,24 +1,31 @@
 //! `pp [course folder]`: the terminal around [`pp::app::App`].
 
-use pp::app::{App, Effect, Job, Key};
+use pp::app::{App, Effect, Job};
 use pp::catalog::FsSource;
+use pp::content::FsContent;
 use pp::exec::{self, Gcc, Outcome};
+use pp::figures::Gallery;
 use pp::session::FileMarker;
 use pp::state::{self, JsonStore, Store};
-use pp::{keys, ui, watch};
+use pp::term::Env;
+use pp::{cli, editor, keys, ui, watch};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseButton, MouseEventKind};
-use ratatui::crossterm::execute;
-use ratatui::layout::Position;
+use ratatui::crossterm::{execute, terminal};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Saves arrive as bursts of events; wait this long after the last one.
 const SETTLE: Duration = Duration::from_millis(150);
 
+/// Lines the wheel moves per notch.
+const WHEEL: usize = 3;
+
 fn main() {
     if let Err(e) = run() {
-        eprintln!("pp: {e}");
+        let width = terminal::size().map_or(80, |s| s.0 as usize).saturating_sub(4);
+        eprintln!("pp: {}", cli::wrap(&e, width));
         std::process::exit(1);
     }
 }
@@ -27,13 +34,17 @@ fn run() -> Result<(), String> {
     let arg = std::env::args().nth(1);
     if matches!(arg.as_deref(), Some("-h" | "--help")) {
         println!("pp [Kursordner]   Ordner mit den Beispielen (04.05a_…). Ohne Angabe: aktueller Ordner oder der letzte.");
+        println!("PP_CC=<gcc>       anderer Compiler   PP_CONTENT=<Ordner>  Aufgabentexte   PP_NO_MOUSE=1  Maus aus");
         return Ok(());
     }
     let home = state::home();
     let store = JsonStore::in_home(&home);
-    let root = find_root(arg.map(PathBuf::from), store.load().root)?;
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let root = cli::find_root(arg.as_deref(), &cwd, store.load().root)?;
+    let dirs = cli::content_dirs(std::env::var_os("PP_CONTENT").map(PathBuf::from), &home);
     let mut app = App::new(
         Box::new(FsSource::new(&root)),
+        Box::new(FsContent { dirs }),
         Box::new(store),
         Box::new(FileMarker::in_home(&home)),
         chrono::Local::now().date_naive(),
@@ -41,46 +52,104 @@ fn run() -> Result<(), String> {
     .map_err(|e| format!("{}: {e}", root.display()))?;
     app.state.root = Some(root.clone());
 
-    let (job_tx, job_rx) = mpsc::channel::<Job>();
-    let (done_tx, done_rx) = mpsc::channel::<(Job, Outcome)>();
     let build = exec::build_dir(&home);
-    std::thread::spawn(move || worker(job_rx, done_tx, build));
+    let mut pool = Pool::start(build);
     let (ev_tx, ev_rx) = mpsc::channel();
     // Without a watcher pp still works; saves just do not rerun.
     let _watcher = watch::start(&root, ev_tx).ok();
+    editor::probe_code();
 
+    let mouse = std::env::var_os("PP_NO_MOUSE").is_none_or(|v| v.is_empty());
     let mut term = ratatui::init();
-    let _ = execute!(std::io::stdout(), EnableMouseCapture);
-    let result = event_loop(&mut term, &mut app, &root, &job_tx, &done_rx, &ev_rx);
-    let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    if mouse {
+        let _ = execute!(std::io::stdout(), EnableMouseCapture);
+    }
+    // Raw mode is on and nothing has been read yet: the one moment to ask the terminal.
+    let asked = Instant::now();
+    let env = Env::from_process();
+    let mut gallery = Gallery::detect(&env);
+    let detect = asked.elapsed();
+    app.graphics = gallery.active();
+    let result = event_loop(&mut term, &mut app, &mut gallery, &env, &root, &mut pool, &ev_rx);
+    if mouse {
+        let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    }
     ratatui::restore();
     app.shutdown();
+    if std::env::var_os("PP_TIMING").is_some() {
+        eprintln!("pp: Bildabfrage {} ms, Abbildungen {}", detect.as_millis(), if gallery.active() { "inline" } else { "extern" });
+    }
     result
 }
 
-/// The course folder: the argument, else the current folder (or its parent, when he
-/// starts pp inside an example), else the one from last time.
-fn find_root(arg: Option<PathBuf>, last: Option<PathBuf>) -> Result<PathBuf, String> {
-    if let Some(a) = arg {
-        let a = exec::plain(&std::fs::canonicalize(&a).map_err(|e| format!("{}: {e}", a.display()))?);
-        return if FsSource::looks_like_course(&a) {
-            Ok(a)
-        } else {
-            Err(format!("{} enthält keine Beispiele wie 04.05a_…", a.display()))
-        };
+/// The two background threads. If one dies (a panic in gcc handling, say) it is started again
+/// and the app is told, so a run never waits forever.
+struct Pool {
+    build: PathBuf,
+    done_tx: Sender<(Job, Outcome)>,
+    done: Receiver<(Job, Outcome)>,
+    run: Sender<Job>,
+    prebuild: Sender<Job>,
+    worker: JoinHandle<()>,
+    prebuilder: JoinHandle<()>,
+}
+
+impl Pool {
+    fn start(build: PathBuf) -> Self {
+        let (done_tx, done) = mpsc::channel();
+        let (run, worker) = spawn_worker(done_tx.clone(), build.clone());
+        let (prebuild, prebuilder) = spawn_prebuilder(build.clone());
+        Pool { build, done_tx, done, run, prebuild, worker, prebuilder }
     }
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let candidates = [Some(cwd.clone()), cwd.parent().map(Path::to_path_buf), last];
-    candidates
-        .into_iter()
-        .flatten()
-        .find(|p| FsSource::looks_like_course(p))
-        .ok_or_else(|| "Kein Kursordner gefunden. Aufruf: pp <Ordner mit 04.05a_… usw.>".into())
+
+    /// Restarts what died. True when a run may have been lost.
+    fn revive(&mut self) -> bool {
+        let mut lost = false;
+        if self.worker.is_finished() {
+            (self.run, self.worker) = spawn_worker(self.done_tx.clone(), self.build.clone());
+            lost = true;
+        }
+        if self.prebuilder.is_finished() {
+            (self.prebuild, self.prebuilder) = spawn_prebuilder(self.build.clone());
+        }
+        lost
+    }
+}
+
+fn spawn_worker(done: Sender<(Job, Outcome)>, build: PathBuf) -> (Sender<Job>, JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel::<Job>();
+    (tx, std::thread::spawn(move || worker(rx, done, build)))
+}
+
+// Two threads: runs never queue behind a prebuild of another file. A run of the file that is
+// prebuilding waits for that build (see `pp::build`).
+fn spawn_prebuilder(build: PathBuf) -> (Sender<Job>, JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel::<Job>();
+    (tx, std::thread::spawn(move || prebuilder(rx, build)))
+}
+
+fn prebuilder(jobs: Receiver<Job>, build: PathBuf) {
+    let mut backlog: Vec<Job> = Vec::new();
+    loop {
+        if backlog.is_empty() {
+            match jobs.recv() {
+                Ok(j) => backlog.push(j),
+                Err(_) => return,
+            }
+        }
+        // He may have paged on while the last build ran: only the newest pair is still wanted.
+        backlog.extend(jobs.try_iter());
+        let mut now = pp::build::latest(std::mem::take(&mut backlog)).into_iter();
+        if let Some(job) = now.next() {
+            pp::build::prebuild(&Gcc::from_env(), &job.path, &build);
+        }
+        backlog.extend(now);
+    }
 }
 
 fn worker(jobs: Receiver<Job>, done: Sender<(Job, Outcome)>, build: PathBuf) {
     for job in jobs {
-        let out = exec::execute(&Gcc, &job.path, &build);
+        let out = exec::execute(&Gcc::from_env(), &job.path, &build);
         if done.send((job, out)).is_err() {
             break;
         }
@@ -90,37 +159,41 @@ fn worker(jobs: Receiver<Job>, done: Sender<(Job, Outcome)>, build: PathBuf) {
 fn event_loop(
     term: &mut ratatui::DefaultTerminal,
     app: &mut App,
+    gallery: &mut Gallery,
+    env: &Env,
     root: &Path,
-    jobs: &Sender<Job>,
-    done: &Receiver<(Job, Outcome)>,
+    pool: &mut Pool,
     fs_events: &Receiver<notify::Event>,
 ) -> Result<(), String> {
     let err = |e: std::io::Error| e.to_string();
-    let mut hits = ui::Hits::new();
+    let mut hits = ui::Hits::default();
     let mut batch: Vec<notify::Event> = Vec::new();
     let mut last_fs = Instant::now();
+    let mut tip_offered = false;
+    // The first example is shown before the loop starts.
+    let mut effects = app.take_prebuilds();
     loop {
         app.today = chrono::Local::now().date_naive();
-        term.draw(|f| hits = ui::draw(f, app)).map_err(err)?;
+        if !tip_offered && let Some(found) = editor::has_code() {
+            tip_offered = true;
+            app.offer_vscode_tip(env.in_vscode(), found);
+        }
+        term.draw(|f| hits = ui::draw_with(f, app, gallery)).map_err(err)?;
 
-        let mut effects = Vec::new();
         if event::poll(Duration::from_millis(100)).map_err(err)? {
             // Drain what is queued so fast typing does not cost a frame per key.
             loop {
-                let key = match event::read().map_err(err)? {
-                    Event::Key(k) => keys::map(k),
+                let keys: Vec<_> = match event::read().map_err(err)? {
+                    Event::Key(k) => keys::map(k).into_iter().collect(),
                     Event::Mouse(m) => match m.kind {
-                        MouseEventKind::Down(MouseButton::Left) => {
-                            let at = Position { x: m.column, y: m.row };
-                            hits.iter().find(|(r, _)| r.contains(at)).map(|h| h.1)
-                        }
-                        MouseEventKind::ScrollUp => Some(Key::Up),
-                        MouseEventKind::ScrollDown => Some(Key::Down),
-                        _ => None,
+                        MouseEventKind::Down(MouseButton::Left) => hits.click(m.column, m.row).into_iter().collect(),
+                        MouseEventKind::ScrollUp => repeat(hits.wheel(m.column, m.row, true)),
+                        MouseEventKind::ScrollDown => repeat(hits.wheel(m.column, m.row, false)),
+                        _ => vec![],
                     },
-                    _ => None,
+                    _ => vec![],
                 };
-                if let Some(key) = key {
+                for key in keys {
                     effects.extend(app.on_key(key));
                 }
                 if effects.contains(&Effect::Quit) || !event::poll(Duration::ZERO).map_err(err)? {
@@ -128,7 +201,10 @@ fn event_loop(
                 }
             }
         }
-        while let Ok((job, out)) = done.try_recv() {
+        if pool.revive() {
+            app.on_worker_lost();
+        }
+        while let Ok((job, out)) = pool.done.try_recv() {
             app.on_outcome(&job, out);
         }
         while let Ok(ev) = fs_events.try_recv() {
@@ -142,23 +218,23 @@ fn event_loop(
                 effects.extend(app.on_changes(&changes, structure));
             }
         }
-        for fx in effects {
+        for fx in std::mem::take(&mut effects) {
             match fx {
                 Effect::Quit => return Ok(()),
                 Effect::Run(job) => {
-                    let _ = jobs.send(job);
+                    let _ = pool.run.send(job);
                 }
-                Effect::Open(path) => open_in_editor(&path),
+                Effect::Prebuild(job) => {
+                    let _ = pool.prebuild.send(job);
+                }
+                Effect::Edit { path, line } => editor::open_file(root, &path, line),
+                Effect::Open(path) => editor::open_external(&path),
             }
         }
     }
 }
 
-/// VS Code if it is on PATH, else whatever Windows opens `.c` files with.
-fn open_in_editor(path: &Path) {
-    use std::process::{Command, Stdio};
-    let p = path.to_string_lossy().into_owned();
-    let has_code = Command::new("where").arg("code").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-    let args: Vec<&str> = if has_code { vec!["/C", "code", "-r", &p] } else { vec!["/C", "start", "", &p] };
-    let _ = Command::new("cmd").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+/// One wheel notch is a few lines.
+fn repeat(key: Option<pp::app::Key>) -> Vec<pp::app::Key> {
+    key.into_iter().flat_map(|k| std::iter::repeat_n(k, WHEEL)).collect()
 }

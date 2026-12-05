@@ -2,16 +2,23 @@
 //! ones he did not know come back after 3, 10 and 30 days.
 
 pub mod app;
+pub mod build;
 pub mod catalog;
+pub mod cli;
 pub mod compare;
+pub mod content;
 pub mod diag;
+pub mod editor;
 pub mod exec;
+pub mod figures;
 pub mod highlight;
 pub mod input;
 pub mod keys;
 pub mod order;
+pub mod present;
 pub mod schedule;
 pub mod session;
 pub mod state;
+pub mod term;
 pub mod ui;
 pub mod watch;

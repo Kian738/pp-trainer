@@ -1,5 +1,6 @@
 //! The code pane: line numbers, C colours, a mark on lines gcc complained about.
 
+use super::wrap::clip_spans;
 use super::{ACCENT, bold, dim};
 use crate::app::App;
 use crate::diag::Kind;
@@ -45,10 +46,12 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         for (t, r) in highlight::line(&text, &mut in_block) {
             spans.push(Span::styled(text[r].to_string(), tok_style(t)));
         }
-        lines.push(Line::from(spans));
+        lines.push(Line::from(clip_spans(spans, area.width.saturating_sub(2) as usize)));
     }
     let inner_h = area.height.saturating_sub(2) as usize;
-    let scroll = app.scroll.min(total.saturating_sub(inner_h)) as u16;
+    let max = total.saturating_sub(inner_h);
+    app.metrics.borrow_mut().code_max = Some(max);
+    let scroll = app.scroll.min(max) as u16;
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
