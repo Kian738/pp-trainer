@@ -9,7 +9,7 @@ use image::DynamicImage;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
-use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::picker::{Capability, Picker, ProtocolType};
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{Resize, StatefulImage};
 use std::collections::HashMap;
@@ -42,6 +42,8 @@ struct BandKey {
 pub struct Gallery {
     picker: Option<Picker>,
     cell: (u16, u16),
+    /// The terminal's background colour when it told us; figures are drawn onto it.
+    bg: Option<[u8; 3]>,
     cache: HashMap<PathBuf, Option<Loaded>>,
     bands: HashMap<BandKey, StatefulProtocol>,
 }
@@ -74,6 +76,11 @@ pub fn fit_cells(px: (u32, u32), cell: (u16, u16), max: (u16, u16)) -> (u16, u16
     (cols, rows)
 }
 
+/// Pixel size of an image file, from its header (nothing is decoded).
+pub fn image_px(path: &Path) -> Option<(u32, u32)> {
+    image::ImageReader::open(path).ok()?.into_dimensions().ok()
+}
+
 /// The rows of a figure that are on screen. The figure occupies `fig_rows` rows from line
 /// `fig_top`; the view shows lines `start..end`. Returns `(first figure row shown, rows shown,
 /// screen row offset of the first one)`, or `None` when nothing of it is on screen.
@@ -97,14 +104,20 @@ pub fn band_px(px_h: u32, total: u16, first: u16, count: u16) -> (u32, u32) {
 impl Gallery {
     /// No inline figures: F2 opens the viewer.
     pub fn off() -> Self {
-        Gallery { picker: None, cell: DEFAULT_CELL, cache: HashMap::new(), bands: HashMap::new() }
+        Gallery { picker: None, cell: DEFAULT_CELL, bg: None, cache: HashMap::new(), bands: HashMap::new() }
     }
 
     /// Asks the terminal (once, after raw mode is on and before the first key is read) and
     /// decides with [`protocol_choice`].
     pub fn detect(env: &Env) -> Self {
-        let options = QueryStdioOptions { timeout_ms: QUERY_TIMEOUT_MS, ..QueryStdioOptions::default() };
+        let options = QueryStdioOptions { timeout_ms: QUERY_TIMEOUT_MS, terminal_background_color_osc: true, ..QueryStdioOptions::default() };
         let mut picker = Picker::from_query_stdio_with_options(options).ok();
+        let bg = picker.as_ref().and_then(|p| {
+            p.capabilities().iter().find_map(|c| match c {
+                Capability::Background(r, g, b) => Some([*r, *g, *b]),
+                _ => None,
+            })
+        });
         let query = picker.as_ref().map(|p| {
             let f = p.font_size();
             Query { protocol: graphics_of(p.protocol_type()), cell: (f.width > 0 && f.height > 0).then_some((f.width, f.height)) }
@@ -116,7 +129,12 @@ impl Gallery {
         // sizes the pixels it sends for. (Halfblocks and the fallback use the default cell.)
         let f = p.font_size();
         let cell = if f.width > 0 && f.height > 0 { (f.width, f.height) } else { DEFAULT_CELL };
-        Gallery { picker: Some(p), cell, cache: HashMap::new(), bands: HashMap::new() }
+        Gallery { picker: Some(p), cell, bg, cache: HashMap::new(), bands: HashMap::new() }
+    }
+
+    /// Pixels of one cell, as the figures are sized for.
+    pub fn cell(&self) -> (u16, u16) {
+        self.cell
     }
 
     pub fn active(&self) -> bool {
@@ -125,10 +143,16 @@ impl Gallery {
 
     fn load(&mut self, path: &Path) -> Option<&Loaded> {
         self.picker.as_ref()?;
+        let bg = self.bg;
         self.cache
             .entry(path.to_path_buf())
             .or_insert_with(|| {
-                let img = image::ImageReader::open(path).ok()?.decode().ok()?;
+                let mut img = image::ImageReader::open(path).ok()?.decode().ok()?;
+                if let Some(bg) = bg {
+                    let mut rgba = img.to_rgba8();
+                    crate::recolor::onto_background(&mut rgba, bg);
+                    img = DynamicImage::ImageRgba8(rgba);
+                }
                 let px = (img.width(), img.height());
                 Some(Loaded { px, img })
             })

@@ -44,14 +44,45 @@ impl App {
         self.scroll = if up { self.scroll.saturating_sub(1) } else { (self.scroll + 1).min(last) };
     }
 
+    /// The figures of the text on screen, in order: the `@fig` lines of the task and of the
+    /// revealed Tipp stages. The `figures` list of the content file does not count; where the
+    /// script puts a figure is where it is shown.
+    pub fn figure_files(&self) -> Vec<String> {
+        let Some(c) = &self.content else { return vec![] };
+        let figs = |text: &str| -> Vec<String> {
+            crate::markup::parse(text).into_iter().filter_map(|i| if let crate::markup::Block::Fig { file, .. } = i.block { Some(file) } else { None }).collect()
+        };
+        let mut out = figs(&c.task);
+        for stage in self.tips_revealed() {
+            if let crate::tips::Stage::Script(text) = stage {
+                out.extend(figs(&text));
+            }
+        }
+        out
+    }
+
     pub(super) fn figure_count(&self) -> usize {
-        self.content.as_ref().map_or(0, |c| c.figures.len())
+        self.figure_files().len()
+    }
+
+    /// The folder the example's figure files are in.
+    pub fn figure_dir(&self) -> Option<PathBuf> {
+        self.content.as_ref()?;
+        self.content_src.dir_of(&self.current()?.name)
     }
 
     pub fn figure_path(&self, i: usize) -> Option<PathBuf> {
-        let c = self.content.as_ref()?;
-        let dir = self.content_src.dir_of(&self.current()?.name)?;
-        Some(dir.join(&c.figures.get(i)?.file))
+        Some(self.figure_dir()?.join(self.figure_files().get(i)?))
+    }
+
+    /// Columns and rows a figure file takes within `max` (columns, rows); `None` without a
+    /// graphics protocol, with no room, or when the file cannot be read.
+    pub fn figure_size(&self, path: &std::path::Path, max: (u16, u16)) -> Option<(u16, u16)> {
+        if !self.graphics || max.0 == 0 || max.1 == 0 {
+            return None;
+        }
+        let px = (*self.fig_px.borrow_mut().entry(path.to_path_buf()).or_insert_with(|| crate::figures::image_px(path)))?;
+        Some(crate::figures::fit_cells(px, self.cell, max))
     }
 
     /// Menu `a`. With a graphics protocol the figures are in the task: it scrolls to the next one

@@ -29,13 +29,16 @@ impl App {
     /// at the top where it was.
     pub fn reader_view(&self) -> Option<View> {
         let (r, script) = (self.reader.as_ref()?, self.script.as_ref()?);
-        let width = r.width.get();
+        let (width, view) = (r.width.get(), r.view.get());
         let mut cache = r.cache.borrow_mut();
-        if let Some(c) = cache.as_ref().filter(|c| c.width == width) {
+        if let Some(c) = cache.as_ref().filter(|c| c.width == width && c.view == view) {
             return Some((c.doc.clone(), c.texts.clone()));
         }
         let old = cache.take();
-        let doc = Rc::new(blocks::render(&script.items, width, Mode::Reader, &markup::label_of, 0));
+        // Figures are drawn at their `@fig` row, fitted to the view (see `figure_size`).
+        let max = (width.min(u16::MAX as usize) as u16, crate::ui::task::figure_max_rows(view));
+        let mut sizer = |file: &str| self.figure_size(&script.dir.join(file), max);
+        let doc = Rc::new(blocks::render_figs(&script.items, width, Mode::Reader, &markup::label_of, 0, Some(&mut sizer)));
         let texts: Vec<String> = doc.rows.iter().map(|row| row.line.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
         let block = old.and_then(|o| o.doc.rows.get(r.top.get()).map(|row| row.block));
         let texts = Rc::new(texts);
@@ -43,7 +46,7 @@ impl App {
         if let Some(i) = block.and_then(|b| (0..doc.rows.len()).find(|&k| doc.rows[k].block == b && !texts[k].trim().is_empty())) {
             r.top.set(i);
         }
-        *cache = Some(Cached { width, doc: doc.clone(), texts: texts.clone() });
+        *cache = Some(Cached { width, view, doc: doc.clone(), texts: texts.clone() });
         Some((doc, texts))
     }
 

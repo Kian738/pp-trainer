@@ -10,7 +10,6 @@ use crate::tips::Stage;
 use super::blocks::is_heading;
 use crate::app::App;
 use crate::content::Content;
-use crate::figures::Gallery;
 use crate::markup;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -35,9 +34,9 @@ pub fn rich(text: &str, width: usize) -> Vec<Line<'static>> {
     blocks::render(&markup::parse(text), width, Mode::Task, &markup::label_of, 0).rows.into_iter().map(|r| r.line).collect()
 }
 
-/// Reserved rows for one figure: the caption line at `start`, then `rows` rows for the image.
+/// Reserved rows for one figure: `rows` rows for the image from line `top` (under its caption).
 pub struct Slot {
-    pub start: usize,
+    pub top: usize,
     pub cols: u16,
     pub rows: u16,
     pub path: PathBuf,
@@ -49,6 +48,8 @@ pub struct Task {
     pub paras: Vec<usize>,
     /// Figures that are drawn, in order of appearance.
     pub slots: Vec<Slot>,
+    /// The caption line of every `@fig` of the text (drawn or not), in order.
+    pub fig_lines: Vec<usize>,
     /// Where the text ends and the figures begin.
     pub text_len: usize,
     /// What each line in `lines` is on: its page, its heading, what a click does.
@@ -87,8 +88,8 @@ pub fn figure_max_rows(inner_h: usize) -> u16 {
 
 /// Source, task and figures. `panel_h` is the height of the whole right panel, not of the part
 /// the task scrolls in: a figure is fitted to the panel and scrolled into view.
-pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> Task {
-    let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), text_len: 0, meta: Vec::new(), header: false, tip_starts: Vec::new() };
+pub fn build(app: &App, width: usize, panel_h: usize) -> Task {
+    let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), fig_lines: Vec::new(), text_len: 0, meta: Vec::new(), header: false, tip_starts: Vec::new() };
     let Some(c) = &app.content else {
         if let Some(file) = &app.content_error {
             t.lines.push(Line::from(Span::styled(format!("Inhalt fehlerhaft: {file}"), dim())));
@@ -105,7 +106,12 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> 
         t.lines.push(Line::default());
     }
     t.meta.resize(t.lines.len(), Meta::default());
-    let doc = blocks::render(&markup::parse(&c.task), width, Mode::Task, &markup::label_of, c.page);
+    // Each `@fig` of the text is drawn where the text has it, fitted to the panel.
+    let max = (width.min(u16::MAX as usize) as u16, figure_max_rows(panel_h));
+    let dir = app.figure_dir();
+    let mut sizer = |file: &str| dir.as_ref().and_then(|d| app.figure_size(&d.join(file), max));
+    let doc = blocks::render_figs(&markup::parse(&c.task), width, Mode::Task, &markup::label_of, c.page, Some(&mut sizer));
+    place_figs(&mut t, &doc.figs, dir.as_deref());
     for r in doc.rows {
         t.meta.push(Meta { page: r.page, head: r.head.map(|h| doc.heads[h].text()), action: r.action });
         t.lines.push(r.line);
@@ -120,7 +126,8 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> 
         let rows = match &stage {
             Stage::Output(text) => text.lines().flat_map(|l| wrap::wrap_line(Line::from(l.to_string()), width)).map(|line| (line, None)).collect::<Vec<_>>(),
             Stage::Script(text) => {
-                let doc = blocks::render(&markup::parse(text), width, Mode::Task, &markup::label_of, 0);
+                let doc = blocks::render_figs(&markup::parse(text), width, Mode::Task, &markup::label_of, 0, Some(&mut sizer));
+                place_figs(&mut t, &doc.figs, dir.as_deref());
                 doc.rows.into_iter().map(|r| (r.line, r.action)).collect()
             }
         };
@@ -135,51 +142,26 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> 
         t.meta.resize(t.lines.len() - 1, Meta::default());
         t.meta.push(Meta { page: c.page, head: None, action: Some(Action::Tip) });
     }
-    let n = c.figures.len();
-    let inline = gallery.active();
-    if n > 0 && !inline {
-        let hint = if n == 1 { "Abbildung · Esc, dann b öffnet sie".to_string() } else { format!("{n} Abbildungen · Esc, dann b öffnet sie") };
-        t.lines.push(Line::from(Span::styled(hint, dim())));
-    }
     if !t.lines.is_empty() {
         t.lines.push(Line::default());
     }
     t.text_len = t.lines.len();
     t.meta.resize(t.lines.len(), Meta::default());
-    if !inline {
-        t.paras = paragraph_starts(&t.lines);
-        return t;
-    }
-    let max_rows = figure_max_rows(panel_h);
-    for (i, fig) in c.figures.iter().enumerate() {
-        let name = if n == 1 { "Abbildung".to_string() } else { format!("Abbildung {}/{n}", i + 1) };
-        let mut caption = vec![name];
-        if fig.page > 0 {
-            caption.push(format!("S. {}", fig.page));
-        }
-        if !fig.caption.trim().is_empty() {
-            caption.push(fig.caption.trim().to_string());
-        }
-        let path = app.figure_path(i);
-        let size = path.as_ref().filter(|_| max_rows >= 1).and_then(|p| gallery.size(p, (width.min(u16::MAX as usize) as u16, max_rows)));
-        let start = t.lines.len();
-        match (size, path) {
-            (Some((cols, rows)), Some(path)) => {
-                t.lines.push(Line::from(clip_spans(vec![Span::styled(caption.join(" · "), dim())], width)));
-                t.lines.extend(std::iter::repeat_n(Line::default(), rows as usize));
-                t.slots.push(Slot { start, cols, rows, path });
-            }
-            _ => {
-                caption.insert(1, "nicht darstellbar".into());
-                caption.push("Esc, dann b öffnet sie".into());
-                t.lines.push(Line::from(clip_spans(vec![Span::styled(caption.join(" · "), dim())], width)));
-            }
-        }
-        t.lines.push(Line::default());
-    }
-    t.meta.resize(t.lines.len(), Meta::default());
-    t.paras = paragraph_starts(&t.lines[..t.text_len]);
+    t.paras = paragraph_starts(&t.lines);
     t
+}
+
+/// Records where the figures of a doc sit. Its rows are pushed next, so they start at the
+/// current end of `t.lines`.
+fn place_figs(t: &mut Task, figs: &[blocks::FigAt], dir: Option<&std::path::Path>) {
+    let base = t.lines.len();
+    for f in figs {
+        let Some(caption) = f.caption else { continue };
+        t.fig_lines.push(base + caption);
+        if let (Some((row, cols, rows)), Some(dir)) = (f.image, dir) {
+            t.slots.push(Slot { top: base + row, cols, rows, path: dir.join(&f.file) });
+        }
+    }
 }
 
 /// Lines that start a block of text: not blank, and the line before is blank (or there is none).

@@ -356,3 +356,40 @@ pub(crate) fn app_with_script(script: &str) -> App {
     make(Some(script), Content::default())
 }
 
+
+/// The reader draws a figure at its `@fig` row: its caption row, then the rows for the image,
+/// then the text that follows. Without graphics only the caption stays.
+#[test]
+fn the_reader_reserves_rows_for_a_figure_at_its_row() {
+    let dir = std::env::temp_dir().join(format!("pp-rfig-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // 100x50 px in 10x20 cells: 10 columns, 3 rows.
+    image::RgbaImage::from_pixel(100, 50, image::Rgba([255, 255, 255, 255])).save(dir.join("g.png")).unwrap();
+    let m = MemContent::default();
+    m.put(NAME, "c", Content::default());
+    m.put_script("Davor
+
+@fig g.png Ein Bild
+
+Danach
+");
+    m.put_script_dir(&dir);
+    let src = FakeSource::with(&[(NAME, "p.c", "int main(void)
+{
+}
+")]);
+    let mut a = App::new(Box::new(src), Box::new(m), Box::new(MemStore::default()), Box::new(MemMarker::default()), NaiveDate::from_ymd_opt(2026, 12, 5).unwrap()).unwrap();
+    a.graphics = true;
+    a.open_reader(None);
+    let rows = |a: &App| a.reader_view().unwrap().1.iter().cloned().collect::<Vec<_>>();
+    let t = rows(&a);
+    let cap = t.iter().position(|l| l.starts_with("Abbildung: Ein Bild")).unwrap();
+    let (doc, _) = a.reader_view().unwrap();
+    assert_eq!(doc.figs[0].image, Some((cap + 1, 10, 3)));
+    assert_eq!(t.iter().position(|l| l == "Danach"), Some(cap + 1 + 3 + 1), "{t:?}");
+    a.graphics = false;
+    a.reader.as_ref().unwrap().view.set(5);
+    let t = rows(&a);
+    assert_eq!(t.iter().position(|l| l == "Danach"), Some(cap + 2), "caption only: {t:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -36,6 +36,8 @@ pub struct Content {
     /// What the script's own run printed, by file name.
     pub expected: BTreeMap<String, String>,
     pub explain: String,
+    /// The course data's figure list. Never shown: the `@fig` lines of `task` and `explain`
+    /// decide which figure is drawn and where (this list does not match the script).
     pub figures: Vec<Figure>,
     pub before: Option<Before>,
     /// 0-based line in `script.md` where `task` starts.
@@ -122,11 +124,17 @@ pub mod fake {
         map: Rc<RefCell<HashMap<String, (PathBuf, Content)>>>,
         broken: Rc<RefCell<HashMap<String, String>>>,
         script: Rc<RefCell<Option<String>>>,
+        script_dir: Rc<RefCell<Option<PathBuf>>>,
     }
 
     impl MemContent {
         pub fn put_script(&self, text: &str) {
             *self.script.borrow_mut() = Some(text.into());
+        }
+
+        /// Where the script's figure files are (default `c`).
+        pub fn put_script_dir(&self, dir: &std::path::Path) {
+            *self.script_dir.borrow_mut() = Some(dir.to_path_buf());
         }
 
         pub fn put_broken(&self, id: &str, file: &str) {
@@ -152,7 +160,7 @@ pub mod fake {
         }
 
         fn script(&self) -> Option<(String, PathBuf)> {
-            self.script.borrow().clone().map(|s| (s, PathBuf::from("c")))
+            self.script.borrow().clone().map(|s| (s, self.script_dir.borrow().clone().unwrap_or_else(|| PathBuf::from("c"))))
         }
     }
 }

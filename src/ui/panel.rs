@@ -148,7 +148,7 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
 /// last row while something is hidden below.
 /// `panel_h` is the height of the whole panel, which the figures are fitted to.
 fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, panel_h: usize) {
-    let t = task::build(app, gallery, area.width as usize, panel_h);
+    let t = task::build(app, area.width as usize, panel_h);
     // The sticky header takes the first row; the text scrolls beneath it.
     let head_h = u16::from(t.header && area.height > 1);
     let head_area = Rect { height: head_h, ..area };
@@ -190,7 +190,7 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
         m.task_max = task_max;
         m.text_end_off = text_end_off.min(task_max);
         m.page = h;
-        m.figures = t.slots.iter().map(|s| len.saturating_sub(s.start + h - 1).min(task_max)).collect();
+        m.figures = t.fig_lines.iter().map(|&l| len.saturating_sub(l + h - 1).min(task_max)).collect();
     }
     // The marker sits right above the text it counts; the text hangs from the bottom.
     let body_bottom = area.bottom() - u16::from(below);
@@ -211,8 +211,7 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
     }
     // A figure is drawn from the rows of it that are on screen, however little that is.
     for s in &t.slots {
-        // The image starts one line below its caption.
-        let Some((first, rows, at)) = visible_band(s.start + 1, s.rows as usize, start, end) else { continue };
+        let Some((first, rows, at)) = visible_band(s.top, s.rows as usize, start, end) else { continue };
         let r = Rect { x: area.x, y: body_y + at as u16, width: s.cols, height: rows };
         gallery.draw_band(f, &s.path, r, first, s.rows);
     }

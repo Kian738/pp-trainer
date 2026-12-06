@@ -66,9 +66,23 @@ impl Head {
 pub struct Doc {
     pub rows: Vec<Row>,
     pub heads: Vec<Head>,
-    /// Task mode only: the figure files of the text's `@fig` lines (the task panel shows them in its own slots).
-    pub figs: Vec<String>,
+    /// The text's `@fig` lines in order, where each one sits.
+    pub figs: Vec<FigAt>,
 }
+
+/// One `@fig` line: its file and the rows reserved for the image (under the caption rows).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FigAt {
+    pub file: String,
+    /// First caption row (a task text without a sizer has none).
+    pub caption: Option<usize>,
+    /// First reserved image row, its width in columns and its height in rows; `None` when the
+    /// image is not drawn (no graphics, unreadable file, no room): the caption alone stays.
+    pub image: Option<(usize, u16, u16)>,
+}
+
+/// Tells how many columns and rows a figure file takes, or `None` when it is not drawn.
+pub type Sizer<'a> = &'a mut dyn FnMut(&str) -> Option<(u16, u16)>;
 
 /// A bar in front of boxed blocks (code and terminal): reads as a box in light and dark themes.
 const BAR: &str = "▎ ";
@@ -76,10 +90,17 @@ const BAR: &str = "▎ ";
 /// Rows for `items` at `width` columns. `label` turns an example id into its label (reader
 /// rule); `start_page` is the page before the first `@page`.
 pub fn render(items: &[Item], width: usize, mode: Mode, label: &dyn Fn(&str) -> String, start_page: u32) -> Doc {
+    render_figs(items, width, mode, label, start_page, None)
+}
+
+/// [`render`] with figure rows: with a `sizer` every `@fig` gets its caption row (also in task
+/// mode) and the rows its image is drawn over. The reader always has the caption row.
+pub fn render_figs(items: &[Item], width: usize, mode: Mode, label: &dyn Fn(&str) -> String, start_page: u32, mut sizer: Option<Sizer>) -> Doc {
     let width = width.max(1);
     let legacy = items.iter().all(|i| matches!(i.block, Block::Para(_)));
     let mut r = Renderer { doc: Doc::default(), page: start_page, head: None, last: None };
     for (idx, item) in items.iter().enumerate() {
+        let mut fig: Option<(String, Option<(u16, u16)>)> = None;
         let rows: Vec<(Line<'static>, Option<Action>)> = match &item.block {
             Block::Page(n) => {
                 r.page = *n;
@@ -89,13 +110,14 @@ pub fn render(items: &[Item], width: usize, mode: Mode, label: &dyn Fn(&str) -> 
                 Mode::Reader => vec![(rule(&label(id), width), None)],
                 Mode::Task => continue,
             },
-            Block::Fig { file, caption } => match mode {
-                Mode::Reader => figure(file, caption, width),
-                Mode::Task => {
-                    r.doc.figs.push(file.clone());
+            Block::Fig { file, caption } => {
+                if mode == Mode::Task && sizer.is_none() {
+                    r.doc.figs.push(FigAt { file: file.clone(), caption: None, image: None });
                     continue;
                 }
-            },
+                fig = Some((file.clone(), sizer.as_mut().and_then(|s| s(file))));
+                figure(file, caption, width)
+            }
             Block::Heading { level, .. } => {
                 r.gap(idx, if *level <= 2 { 2 } else { 1 }, &item.block);
                 r.heading(idx, &item.block, width);
@@ -108,8 +130,16 @@ pub fn render(items: &[Item], width: usize, mode: Mode, label: &dyn Fn(&str) -> 
             Block::Table { header, rows } => table(header, rows, width),
         };
         r.gap(idx, 1, &item.block);
+        let caption = r.doc.rows.len();
         for (line, action) in rows {
             r.push(idx, line, action);
+        }
+        if let Some((file, size)) = fig {
+            let image = size.map(|(cols, n)| (r.doc.rows.len(), cols, n));
+            for _ in 0..size.map_or(0, |(_, n)| n) {
+                r.push(idx, Line::default(), None);
+            }
+            r.doc.figs.push(FigAt { file, caption: Some(caption), image });
         }
         r.last = Some(&item.block);
     }

@@ -17,6 +17,8 @@ pub struct Script {
 /// The rows of one text width, rendered once and reused until the width changes.
 pub struct Cached {
     pub width: usize,
+    /// The body height the figures were fitted to.
+    pub view: usize,
     pub doc: Rc<Doc>,
     /// The plain text of each row (what search looks at).
     pub texts: Rc<Vec<String>>,

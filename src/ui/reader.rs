@@ -3,6 +3,7 @@
 
 use super::{ACCENT, Hits, bold, dim, sections};
 use crate::app::{App, Hover, Key};
+use crate::figures::{Gallery, visible_band};
 use crate::reader::{self as rd, MAX_WIDTH, Match};
 use crate::ui::blocks::{Action, Row};
 use ratatui::Frame;
@@ -19,7 +20,7 @@ pub fn text_width(w: u16) -> usize {
     (w as usize).saturating_sub(4).clamp(1, MAX_WIDTH)
 }
 
-pub fn draw(f: &mut Frame, app: &App) -> Hits {
+pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
     let area = f.area();
     let mut hits = Hits { reading: true, ..Hits::default() };
     let Some(r) = app.reader.as_ref() else { return hits };
@@ -65,6 +66,16 @@ pub fn draw(f: &mut Frame, app: &App) -> Hits {
         }
     }
     drop(actions);
+
+    // Figures: the rows of each that are on screen, drawn over the rows reserved for it.
+    if let (Some(script), None) = (app.script.as_ref(), r.sections.as_ref()) {
+        for fig in &doc.figs {
+            let Some((row, cols, rows)) = fig.image else { continue };
+            let Some((first, n, at)) = visible_band(row, rows as usize, top, top + view) else { continue };
+            let rect = Rect { x: x0, y: area.y + 1 + at as u16, width: cols.min(tw as u16), height: n };
+            gallery.draw_band(f, &script.dir.join(&fig.file), rect, first, rows);
+        }
+    }
 
     scrollbar(f, app, Rect { x: area.right().saturating_sub(1), y: area.y + 1, width: 1, height: view as u16 }, (top, total, view), &mut hits);
     footer(f, app, Rect { y: area.bottom().saturating_sub(1), height: 1, ..area }, rd::percent(top, max), &matches, cur, &mut hits);

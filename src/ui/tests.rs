@@ -192,7 +192,52 @@ fn task_text_shows_in_predict() {
     let (s, _) = render(&with_content(script("Was druckt dieses Programm?\n\nDenk an die Promotion.")), 120, 24);
     let head = s.lines().find(|l| l.contains("4.6 Funktion printf zur Textausgabe")).expect("the sticky header");
     assert!(head.find("S. 95").unwrap() > head.find("Textausgabe").unwrap() + 10 && head.trim_end_matches(['│', ' ']).ends_with("S. 95"), "heading left, page right: {head}");
-    wants(&s, &["Was druckt dieses Programm?", "Denk an die Promotion.", "Abbildung · Esc, dann b öffnet sie", "Was gibt es aus?", "Tippen oder nur denken."]);
+    wants(&s, &["Was druckt dieses Programm?", "Denk an die Promotion.", "Was gibt es aus?", "Tippen oder nur denken."]);
+}
+
+/// Regression: every file of the JSON `figures` list was appended after the task text, wherever
+/// the script has the image. Now only the `@fig` lines of the text count, each at its row.
+#[test]
+fn only_the_fig_lines_of_the_text_show_a_figure_and_at_their_row() {
+    let (s, _) = render(&with_content(script("Was druckt dieses Programm?
+
+Denk an die Promotion.")), 120, 24);
+    assert!(!s.contains("Abbildung"), "a JSON-only figure is not shown:
+{s}");
+    let (s, _) = render(&with_content(script("Was druckt dieses Programm?
+
+@fig g.png Ein Bild
+
+Denk an die Promotion.")), 120, 24);
+    let at = |needle: &str| s.lines().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} missing in
+{s}"));
+    assert!(at("Was druckt") < at("Abbildung: Ein Bild") && at("Abbildung: Ein Bild") < at("Denk an die Promotion."), "{s}");
+    assert_eq!(s.matches("Abbildung").count(), 1);
+}
+
+#[test]
+fn a_drawable_figure_reserves_its_rows_at_the_fig_line() {
+    let dir = std::env::temp_dir().join(format!("pp-fig-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // 100x50 px in 10x20 cells: 10 columns, 3 rows.
+    image::RgbaImage::from_pixel(100, 50, image::Rgba([255, 255, 255, 255])).save(dir.join("g.png")).unwrap();
+    let m = MemContent::default();
+    m.put(NAME, dir.to_str().unwrap(), script("Davor
+
+@fig g.png
+
+Danach"));
+    let mut a = app_with(m);
+    a.graphics = true;
+    let t = task::build(&a, 60, 20);
+    let text: Vec<String> = t.lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+    let cap = text.iter().position(|l| l.starts_with("Abbildung")).unwrap();
+    let danach = text.iter().position(|l| l == "Danach").unwrap();
+    assert_eq!(t.slots.len(), 1);
+    assert_eq!((t.slots[0].top, t.slots[0].rows, t.slots[0].cols), (cap + 1, 3, 10));
+    assert_eq!(t.fig_lines, [cap]);
+    assert_eq!(danach, cap + 1 + 3 + 1, "the text goes on under the image: {text:?}");
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

@@ -58,7 +58,8 @@ def load_pdfs(pdfdir):
 
 
 def header_page_number(pg):
-    for b in pg.get_text("dict")["blocks"]:
+    # only text that is visible: a listing can be in the PDF twice, one copy clipped away
+    for b in pg.get_text("dict", flags=fitz.TEXTFLAGS_DICT | fitz.TEXT_CLIP)["blocks"]:
         if b["type"] != 0:
             continue
         for l in b["lines"]:
@@ -113,7 +114,8 @@ class Span:
 
 def page_spans(pg):
     out = []
-    for b in pg.get_text("dict")["blocks"]:
+    # only text that is visible: a listing can be in the PDF twice, one copy clipped away
+    for b in pg.get_text("dict", flags=fitz.TEXTFLAGS_DICT | fitz.TEXT_CLIP)["blocks"]:
         if b["type"] != 0:
             continue
         for l in b["lines"]:
@@ -133,8 +135,10 @@ def build_boxes(pg):
     rows = sorted((d["rect"] for d in pg.get_drawings() if is_box_fill(d)), key=lambda r: r.y0)
     boxes = []
     for r in rows:
-        if boxes and abs(r.y0 - boxes[-1]["rows"][-1].y1) < 1.5 and abs(r.x0 - boxes[-1]["rows"][-1].x0) < 1:
-            boxes[-1]["rows"].append(r)
+        # stripes of two listings can interleave (a hidden copy): continue the box whose last row ends here
+        open_box = next((b for b in boxes if abs(r.y0 - b["rows"][-1].y1) < 1.5 and abs(r.x0 - b["rows"][-1].x0) < 1), None)
+        if open_box:
+            open_box["rows"].append(r)
         else:
             boxes.append({"rows": [r]})
     for b in boxes:
@@ -142,7 +146,12 @@ def build_boxes(pg):
         b["y1"] = b["rows"][-1].y1
         b["x0"] = b["rows"][0].x0
         b["x1"] = max(r.x1 for r in b["rows"])
-    return boxes
+    # a hidden copy (clipped away, see page_spans) lies over the visible box: keep one of them
+    kept = []
+    for b in boxes:
+        if not any(min(b["y1"], k["y1"]) - max(b["y0"], k["y0"]) > 0.5 * (b["y1"] - b["y0"]) and abs(b["x0"] - k["x0"]) < 2 for k in kept):
+            kept.append(b)
+    return kept
 
 
 def fill_box(box, spans):
@@ -180,6 +189,8 @@ def fill_box(box, spans):
 def box_lines(box):
     """logical lines of a box, continuation rows merged; classify sh / c."""
     sh = any(PROMPT.match(r["text"].strip()) for r in box["rowinfo"] if r["text"].strip())
+    # a box without line numbers has no continuation rows: every printed row is a line
+    numbered = any(r["num"] is not None for r in box["rowinfo"])
     lines = []
     for r in box["rowinfo"]:
         txt = r["text"]
@@ -187,7 +198,7 @@ def box_lines(box):
             if r["num"] is not None:
                 lines.append("")
             continue
-        if r["num"] is None and lines:
+        if numbered and r["num"] is None and lines:
             cont = txt.strip()
             prev = lines[-1]
             if sh and cont.startswith("#") and " #" not in prev.split("$", 1)[-1]:
@@ -304,6 +315,8 @@ def group_lines(spans):
         g["size"] = max((s.size for s in vis), default=10.9)
         g["first"] = min(g["sp"], key=lambda s: s.x0)
         g["bold"] = bool(vis) and all(s.bold for s in vis)
+        # inline code (Menlo) is set smaller than the text: a line of it is no footnote
+        g["mono"] = bool(vis) and all("Menlo" in s.font or "Mono" in s.font or "Courier" in s.font for s in vis)
         g["y0"] = min(s.y0 for s in g["sp"])
     groups.sort(key=lambda g: g["base"])
     return [g for g in groups if g["text"]]
@@ -314,17 +327,22 @@ def parse_page(printed, doc, idx, figdefs, report):
     pg = doc[idx]
     margin = 99.0 if printed % 2 else 71.0
     spans = [s for s in page_spans(pg) if s.cy >= 90]
-    boxes = build_boxes(pg)
+    clusters = figure_clusters(pg)
+    # grey stripes inside a diagram (its background, a hex dump, a disassembly) or past the text
+    # column (clipped parts of an embedded slide) are part of the figure, not a code box
+    all_boxes = build_boxes(pg)
+    boxes = [b for b in all_boxes
+             if b["x1"] <= 530 and not any(not (fitz.Rect(b["x0"], b["y0"], b["x1"], b["y1"]) & c).is_empty for c in clusters)]
     taken = set()
     for b in boxes:
         for s in fill_box(b, spans):
             taken.add(id(s))
         box_lines(b)
     free = [s for s in spans if id(s) not in taken]
-    tabs = find_tables(pg, boxes, free, [fitz.Rect(*fd["box"]) for fd in figdefs])
+    tabs = find_tables(pg, all_boxes, free, [fitz.Rect(*fd["box"]) for fd in figdefs])
     tab_rects = [t["bbox"] for t in tabs]
     regions = []
-    for c in figure_clusters(pg):
+    for c in clusters:
         if any(not (c & t).is_empty and (c & t).get_area() > 0.5 * c.get_area() for t in tab_rects):
             continue
         regions.append({"rect": c, "file": None, "cap": ""})
@@ -407,6 +425,10 @@ def parse_page(printed, doc, idx, figdefs, report):
             for sz, kk in H_SIZES.items():
                 if abs(ln["size"] - sz) < 0.35:
                     hk = kk
+            # a bold line in body size at the margin that is not a sentence is a run-in subheading
+            if (hk is None and abs(ln["size"] - 10.9) < 0.35 and abs(ln["x0"] - margin) < 2 and len(txt) < 70
+                    and not re.search(r"[.:,;!?]$", txt) and not txt.startswith("•") and not re.match(r"^[a-z]\)", txt)):
+                hk = "h3"
         gap = ln["base"] - prev_base if prev_base is not None else 999
         if hk:
             if cur and cur["k"] == hk and gap < 22:
@@ -415,7 +437,10 @@ def parse_page(printed, doc, idx, figdefs, report):
                 flush()
                 cur = {"k": hk, "lines": [txt], "y": ln["y0"]}
         else:
-            small = ln["size"] < 10.2
+            # inline code wrapped onto its own line continues the open paragraph; a code line on its
+            # own (a syntax line) stays apart like before
+            cont_code = ln["mono"] and cur is not None and cur["k"] == "p" and not cur.get("end") and gap <= 21
+            small = ln["size"] < 10.2 and not cont_code
             is_bullet = txt.startswith("•")
             letter = re.match(r"^[a-z]\)(\s|$)", txt) is not None
             newpara = (cur is None or cur["k"] in ("h1", "h2", "h3") or gap > 21 or is_bullet or letter
@@ -491,7 +516,8 @@ def assemble(pages, voc, report):
                         cont = False
                         if k == "p" and b["indent"] >= 15 and prevb["k"] == "bullet":
                             cont = True
-                        elif k == "p" and not re.match(r"^[a-z]\)(\s|$)", b["lines"][0]) \
+                        # a quiz option (its box reads "? ") starts its own line, like a lettered task
+                        elif k == "p" and not re.match(r"^([a-z]\)|\?)(\s|$)", b["lines"][0]) \
                                 and (pt[-1:] not in TERMINAL or pt.endswith("-")):
                             cont = True
                         if cont:
@@ -536,7 +562,10 @@ def table_md(rows, voc):
     cleaned = []
     for r in rows:
         cells = [join_lines((c or "").split("\n"), voc).replace("|", "\\|") for c in r]
-        if len(cleaned) > 1 and not cells[0] and any(cells[1:]):
+        # a row without a first cell, or after a first cell that breaks off ("\a , \b ,", "… bzw."),
+        # is the second line of the row above
+        cont = len(cleaned) > 1 and re.search(r"(,| bzw\.| und| oder)$", cleaned[-1][0]) is not None
+        if len(cleaned) > 1 and (not cells[0] or cont) and any(cells):
             prev = cleaned[-1]
             for i, c in enumerate(cells):
                 if c:

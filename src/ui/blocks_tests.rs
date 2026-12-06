@@ -147,7 +147,41 @@ fn an_example_is_a_rule_in_the_reader_and_nothing_in_the_task() {
 
     let k = doc(text, 30, Mode::Task);
     assert_eq!(rows(&k), ["Davor", "", "Danach", "", "Ende"], "no Ex, no Fig, no stray blank rows");
-    assert_eq!(k.figs, ["f.png"]);
+    assert_eq!(k.figs.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["f.png"]);
+}
+
+fn with_sizer(text: &str, mode: Mode, size: Option<(u16, u16)>) -> Doc {
+    let mut sizer = move |_: &str| size;
+    render_figs(&parse(text), 40, mode, &crate::markup::label_of, 0, Some(&mut sizer))
+}
+
+#[test]
+fn a_figure_reserves_its_rows_right_under_its_caption() {
+    for mode in [Mode::Task, Mode::Reader] {
+        let d = with_sizer("Davor
+
+@fig f.png Ein Bild
+
+Danach", mode, Some((12, 5)));
+        let t = rows(&d);
+        assert_eq!(t[..3], ["Davor", "", "Abbildung: Ein Bild · klicken öffnet"], "{mode:?} {t:?}");
+        let f = &d.figs[0];
+        assert_eq!((f.caption, f.image), (Some(2), Some((3, 12, 5))));
+        assert!(t[3..8].iter().all(String::is_empty), "five reserved rows: {t:?}");
+        assert_eq!(&t[8..], ["", "Danach"], "the next text follows the image: {t:?}");
+        assert_eq!(d.rows[2].action, Some(Action::Fig("f.png".into())));
+    }
+}
+
+#[test]
+fn a_figure_that_is_not_drawn_keeps_its_caption_only() {
+    let d = with_sizer("Davor
+
+@fig f.png
+
+Danach", Mode::Task, None);
+    assert_eq!(rows(&d), ["Davor", "", "Abbildung · klicken öffnet", "", "Danach"]);
+    assert_eq!((d.figs[0].caption, d.figs[0].image), (Some(2), None));
 }
 
 #[test]

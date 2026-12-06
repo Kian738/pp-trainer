@@ -11,7 +11,7 @@ mod reader;
 mod sections;
 pub(crate) mod result;
 pub mod start;
-mod task;
+pub mod task;
 mod wrap;
 
 use crate::app::{App, Hover, Key, Phase};
@@ -180,7 +180,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         return too_small(f, area);
     }
     if app.reader.is_some() {
-        return reader::draw(f, app);
+        return reader::draw(f, app, gallery);
     }
     let rows = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(4), Constraint::Length(1)])
         .split(area);

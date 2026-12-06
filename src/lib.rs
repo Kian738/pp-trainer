@@ -20,6 +20,7 @@ pub mod keys;
 pub mod list;
 pub mod markup;
 pub mod order;
+pub mod recolor;
 pub mod present;
 pub mod reader;
 pub mod restore;

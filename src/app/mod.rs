@@ -213,6 +213,10 @@ pub struct App {
     pub content_error: Option<String>,
     /// The terminal draws images (Sixel, Kitty or iTerm2).
     pub graphics: bool,
+    /// Pixels of one terminal cell (figures are sized in cells).
+    pub cell: (u16, u16),
+    /// Pixel sizes of figure files already looked at.
+    fig_px: RefCell<std::collections::HashMap<PathBuf, Option<(u32, u32)>>>,
     pub today: NaiveDate,
     pub marker: Marker,
     /// Course material for the current example, if there is any.
@@ -310,6 +314,8 @@ impl App {
             pending_new: Vec::new(),
             content_error: None,
             graphics: false,
+            cell: crate::term::DEFAULT_CELL,
+            fig_px: RefCell::new(std::collections::HashMap::new()),
             today,
             marker,
             content: None,

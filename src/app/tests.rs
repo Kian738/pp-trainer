@@ -1,7 +1,7 @@
 use super::*;
 use crate::catalog::fake::FakeSource;
 use crate::content::fake::MemContent;
-use crate::content::{Content, Figure};
+use crate::content::Content;
 use crate::exec::Ran;
 use crate::schedule::Mark;
 use crate::session::fake::MemMarker;
@@ -274,8 +274,10 @@ fn ctrl_backspace_in_the_field() {
 
 pub(super) fn script(figures: &[&str]) -> Content {
     Content {
-        task: "Aufgabe".into(),
-        figures: figures.iter().map(|f| Figure { file: f.to_string(), ..Figure::default() }).collect(),
+        // The figures are where the text has its `@fig` lines; the JSON list is not used.
+        task: figures.iter().fold("Aufgabe".to_string(), |t, f| format!("{t}
+
+@fig {f}")),
         ..Content::default()
     }
 }

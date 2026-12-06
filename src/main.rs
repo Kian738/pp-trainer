@@ -85,6 +85,7 @@ fn run() -> Result<(), String> {
     let mut gallery = Gallery::detect(&env);
     let detect = asked.elapsed();
     app.graphics = gallery.active();
+    app.cell = gallery.cell();
     let result = event_loop(&mut term, &mut app, &mut gallery, &env, &repo, &mut pool, &ev_rx);
     if mouse {
         let _ = execute!(std::io::stdout(), DisableMouseCapture);
