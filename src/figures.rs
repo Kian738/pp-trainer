@@ -1,8 +1,9 @@
 //! Inline figures. Sixel, Kitty or iTerm2 only; without one of them the figure opens in the
 //! viewer. Never halfblocks: tables and diagrams are unreadable at that resolution.
 //!
-//! A figure is drawn as bands: when only part of it is on screen, the matching pixel rows are
-//! cropped out and drawn alone, so a figure never vanishes while it is being scrolled.
+//! A figure is scaled and encoded once per size and kept sliced by rows: when only part of it
+//! is on screen, the slices of the visible rows are drawn. Scrolling never re-encodes, so it
+//! stays as fast as text and a figure never vanishes while it moves.
 
 use crate::term::{DEFAULT_CELL, Env, Graphics, Query, protocol_choice};
 use image::DynamicImage;
@@ -10,8 +11,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use ratatui_image::picker::{Capability, Picker, ProtocolType};
-use ratatui_image::protocol::StatefulProtocol;
-use ratatui_image::{Resize, StatefulImage};
+use ratatui_image::Resize;
+use ratatui_image::sliced::{SignedPosition, SlicedImage, SlicedProtocol};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -19,21 +20,19 @@ use std::path::{Path, PathBuf};
 /// about 5 ms; a terminal that stays silent costs this much once at start.
 const QUERY_TIMEOUT_MS: i32 = 150;
 
-/// Band protocols kept at once. Scrolling makes a new band per line; past this the cache is
-/// emptied and refilled, so memory stays bounded.
-const BAND_CACHE: usize = 32;
+/// Encoded figures kept at once (one per figure and size); past this the cache is emptied and
+/// refilled, so memory stays bounded.
+const SLICED_CACHE: usize = 16;
 
 struct Loaded {
     px: (u32, u32),
     img: DynamicImage,
 }
 
-/// Which rows of a figure are drawn: `first` and `rows` of the `total` rows it is fitted to.
+/// A figure at one size: `cols` by `total` cells.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct BandKey {
+struct SizeKey {
     path: PathBuf,
-    first: u16,
-    rows: u16,
     cols: u16,
     total: u16,
 }
@@ -45,7 +44,9 @@ pub struct Gallery {
     /// The terminal's background colour when it told us; figures are drawn onto it.
     bg: Option<[u8; 3]>,
     cache: HashMap<PathBuf, Option<Loaded>>,
-    bands: HashMap<BandKey, StatefulProtocol>,
+    sliced: HashMap<SizeKey, Option<SlicedProtocol>>,
+    /// How often a figure was scaled and encoded (scrolling must not add to it).
+    encodes: usize,
 }
 
 fn protocol_type(g: Graphics) -> ProtocolType {
@@ -90,21 +91,10 @@ pub fn visible_band(fig_top: usize, fig_rows: usize, start: usize, end: usize) -
     (hi > lo).then(|| ((lo - fig_top) as u16, (hi - lo) as u16, lo - start))
 }
 
-/// Pixel rows `y0..y1` of an image `px_h` high that belong to rows `first..first + count` of
-/// the `total` rows it is drawn in. Never empty and never past the image.
-pub fn band_px(px_h: u32, total: u16, first: u16, count: u16) -> (u32, u32) {
-    let total = u64::from(total.max(1));
-    let px_h = u64::from(px_h.max(1));
-    let at = |row: u64| ((row.min(total) * px_h) / total) as u32;
-    let y0 = at(u64::from(first)).min(px_h as u32 - 1);
-    let y1 = at(u64::from(first) + u64::from(count.max(1))).min(px_h as u32);
-    (y0, y1.max(y0 + 1).min(px_h as u32))
-}
-
 impl Gallery {
     /// No inline figures: F2 opens the viewer.
     pub fn off() -> Self {
-        Gallery { picker: None, cell: DEFAULT_CELL, bg: None, cache: HashMap::new(), bands: HashMap::new() }
+        Gallery { picker: None, cell: DEFAULT_CELL, bg: None, cache: HashMap::new(), sliced: HashMap::new(), encodes: 0 }
     }
 
     /// Asks the terminal (once, after raw mode is on and before the first key is read) and
@@ -129,7 +119,7 @@ impl Gallery {
         // sizes the pixels it sends for. (Halfblocks and the fallback use the default cell.)
         let f = p.font_size();
         let cell = if f.width > 0 && f.height > 0 { (f.width, f.height) } else { DEFAULT_CELL };
-        Gallery { picker: Some(p), cell, bg, cache: HashMap::new(), bands: HashMap::new() }
+        Gallery { picker: Some(p), cell, bg, cache: HashMap::new(), sliced: HashMap::new(), encodes: 0 }
     }
 
     /// Pixels of one cell, as the figures are sized for.
@@ -166,29 +156,31 @@ impl Gallery {
     }
 
     /// Draws rows `first..first + area.height` of the figure, fitted to `total` rows, into
-    /// `area` (whose width is the figure's width in columns).
+    /// `area` (whose width is the figure's width in columns). The figure is encoded once per
+    /// size; any band of it is cut from that.
     pub fn draw_band(&mut self, f: &mut Frame, path: &Path, area: Rect, first: u16, total: u16) {
-        let key = BandKey { path: path.to_path_buf(), first, rows: area.height, cols: area.width, total };
-        if !self.bands.contains_key(&key) {
-            let Some(proto) = self.band_protocol(path, first, area.height, total) else { return };
-            if self.bands.len() >= BAND_CACHE {
-                self.bands.clear();
+        let key = SizeKey { path: path.to_path_buf(), cols: area.width, total };
+        if !self.sliced.contains_key(&key) {
+            let proto = self.encode(path, area.width, total);
+            if self.sliced.len() >= SLICED_CACHE {
+                self.sliced.clear();
             }
-            self.bands.insert(key.clone(), proto);
+            self.sliced.insert(key.clone(), proto);
         }
-        if let Some(p) = self.bands.get_mut(&key) {
-            f.render_stateful_widget(StatefulImage::default().resize(Resize::Fit(None)), area, p);
+        if let Some(Some(p)) = self.sliced.get(&key) {
+            let top = -i16::try_from(first).unwrap_or(i16::MAX);
+            f.render_widget(SlicedImage::new(p, SignedPosition { x: 0, y: top }), area);
         }
     }
 
-    /// A protocol for the pixel band of rows `first..first + rows` (see [`band_px`]).
-    fn band_protocol(&mut self, path: &Path, first: u16, rows: u16, total: u16) -> Option<StatefulProtocol> {
+    /// The figure scaled to `cols` by `rows` cells (smooth filter, shape kept) and encoded.
+    fn encode(&mut self, path: &Path, cols: u16, rows: u16) -> Option<SlicedProtocol> {
         self.load(path)?;
         let picker = self.picker.as_ref()?;
-        let img = &self.cache.get(path)?.as_ref()?.img;
-        let (y0, y1) = band_px(img.height(), total, first, rows);
-        let crop = img.crop_imm(0, y0, img.width(), y1 - y0);
-        Some(picker.new_resize_protocol(crop))
+        let img = self.cache.get(path)?.as_ref()?.img.clone();
+        self.encodes += 1;
+        let resize = Resize::Fit(Some(image::imageops::FilterType::CatmullRom));
+        SlicedProtocol::new_with_resize(picker, img, ratatui::layout::Size::new(cols, rows), resize).ok()
     }
 }
 
@@ -220,14 +212,23 @@ mod tests {
         assert_eq!(visible_band(10, 4, 14, 30), None);
     }
 
+    /// Regression: every scroll step cropped, rescaled and re-encoded the visible band, so
+    /// scrolling over a figure lagged and the figure flashed. Now one encode per figure and size.
     #[test]
-    fn bands_cover_the_figure_without_gaps() {
-        // 1000 px high in 10 rows: each row is 100 px.
-        assert_eq!(band_px(1000, 10, 0, 10), (0, 1000));
-        assert_eq!(band_px(1000, 10, 5, 2), (500, 700));
-        // Tiny image: a band is never empty, never past the end.
-        assert_eq!(band_px(3, 10, 9, 1), (2, 3));
-        assert_eq!(band_px(1, 10, 0, 1), (0, 1));
+    fn scrolling_a_figure_encodes_it_once() {
+        let dir = std::env::temp_dir().join(format!("pp-fig-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("f.png");
+        image::RgbaImage::from_pixel(80, 160, image::Rgba([0, 0, 0, 255])).save(&path).unwrap();
+        let mut g = Gallery { picker: Some(Picker::halfblocks()), cell: (10, 20), bg: None, cache: HashMap::new(), sliced: HashMap::new(), encodes: 0 };
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(20, 10)).unwrap();
+        for first in 0..8u16 {
+            term.draw(|f| g.draw_band(f, &path, Rect::new(0, 0, 8, 8 - first), first, 8)).unwrap();
+        }
+        assert_eq!(g.encodes, 1);
+        // Another size is another encode.
+        term.draw(|f| g.draw_band(f, &path, Rect::new(0, 0, 4, 4), 0, 4)).unwrap();
+        assert_eq!(g.encodes, 2);
     }
 
     #[test]

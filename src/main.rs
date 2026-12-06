@@ -10,6 +10,7 @@ use pp::state::{self, JsonStore, Store};
 use pp::term::Env;
 use pp::{cli, course, editor, keys, restore, start, ui, watch};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseButton, MouseEventKind};
+use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use ratatui::crossterm::{execute, terminal};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -239,7 +240,12 @@ fn event_loop(
             dirty = true;
         }
         if dirty {
-            term.draw(|f| hits = ui::draw_with(f, app, gallery)).map_err(err)?;
+            // One frame is one update: the terminal shows it whole (DEC 2026), so a figure that
+            // moves is never seen erased and not yet redrawn. Terminals without it ignore this.
+            let _ = execute!(std::io::stdout(), BeginSynchronizedUpdate);
+            let drawn = term.draw(|f| hits = ui::draw_with(f, app, gallery)).map(|_| ());
+            let _ = execute!(std::io::stdout(), EndSynchronizedUpdate);
+            drawn.map_err(err)?;
             dirty = false;
             // The screen changed under a resting pointer (resize, a box closed): what it is on now.
             if let Some((x, y)) = pointer {
