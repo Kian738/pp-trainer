@@ -386,7 +386,9 @@ fn grid(header: &[String], rows: &[Vec<String>], widths: &[usize]) -> Vec<Line<'
                 let mut spans = vec![Span::styled("│", dim())];
                 for (text, w) in texts.iter().zip(widths) {
                     let pad = w.saturating_sub(text.width());
-                    spans.push(Span::styled(format!(" {text}{} ", " ".repeat(pad)), style));
+                    spans.push(Span::styled(" ", style));
+                    spans.extend(inline::spans(text, style));
+                    spans.push(Span::styled(" ".repeat(pad + 1), style));
                     spans.push(Span::styled("│", dim()));
                 }
                 Line::from(spans)
@@ -424,7 +426,9 @@ fn records(header: &[String], rows: &[Vec<String>], cols: usize, width: usize) -
             let value = r.get(c).map(String::as_str).unwrap_or("");
             let lead = if key.is_empty() { String::new() } else { format!("{key}: ") };
             let hang = lead.width().min(width / 2);
-            let line = Line::from(vec![Span::styled(lead, dim()), Span::raw(value.to_string())]);
+            let mut spans = vec![Span::styled(lead, dim())];
+            spans.extend(inline::spans(value, Style::default()));
+            let line = Line::from(spans);
             out.extend(wrap_hanging(line, width, width.saturating_sub(hang).max(1)).into_iter().enumerate().map(|(k, l)| if k == 0 { l } else { prefixed_spaces(hang, l) }));
         }
     }

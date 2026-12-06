@@ -50,6 +50,28 @@ fn format_spec(text: &str, at: usize) -> Option<Range<usize>> {
     Some(at..at + 1 + body + conv.len_utf8())
 }
 
+/// A number that can only be C: hex (`0xffffffff`, `0x7b`) or with an exponent (`1.4142136e+00`).
+/// Plain numbers and section numbers ("Abschnitt 4.6") stay prose. Returns the length in bytes.
+fn literal(text: &str, at: usize) -> Option<usize> {
+    let rest = &text[at..];
+    let b = rest.as_bytes();
+    let end = |n: usize| (!rest[n..].starts_with(word_char)).then_some(n);
+    if (rest.starts_with("0x") || rest.starts_with("0X")) && b.get(2).is_some_and(u8::is_ascii_hexdigit) {
+        let n = 2 + b[2..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+        let n = n + b[n..].iter().take_while(|c| matches!(c, b'u' | b'U' | b'l' | b'L')).count();
+        return end(n);
+    }
+    let int = b.iter().take_while(|c| c.is_ascii_digit()).count();
+    let frac = if b.get(int) == Some(&b'.') { 1 + b[int + 1..].iter().take_while(|c| c.is_ascii_digit()).count() } else { 0 };
+    let e = int + frac;
+    if int == 0 || !matches!(b.get(e), Some(b'e' | b'E')) {
+        return None;
+    }
+    let sign = usize::from(matches!(b.get(e + 1), Some(b'+' | b'-')));
+    let digits = b[(e + 1 + sign).min(b.len())..].iter().take_while(|c| c.is_ascii_digit()).count();
+    (digits > 0).then_some(e + 1 + sign + digits).and_then(end)
+}
+
 /// Byte ranges of `text` that are code. Identifiers followed by `(`, `&&` and `||` with their
 /// operands, format specifiers, escapes (`\n`), `#include`, `<stdio.h>`, and C keywords and
 /// types. German prose such as "C17-Standard" has none of these and stays plain.
@@ -103,7 +125,11 @@ pub fn code_ranges(text: &str) -> Vec<Range<usize>> {
                     .iter()
                     .any(|(t, r)| matches!(t, Tok::Keyword | Tok::Type) && r.start == 0 && r.end == word.len());
                 if call || kw {
-                    out.push(at..end);
+                    // A pointer type reads as one: `char*`, `void *` stays `void` and `*`.
+                    let star = if kw && text[end..].starts_with('*') { 1 } else { 0 };
+                    out.push(at..end + star);
+                } else if let Some(n) = literal(text, at) {
+                    out.push(at..at + n);
                 }
             }
             _ => {}
@@ -207,6 +233,15 @@ mod tests {
         assert!(code("Ist a < b und c > d, dann gilt a < c.").is_empty(), "comparisons with spaces");
         assert_eq!(code("Schreiben Sie #include <stdio.h> an den Anfang."), ["#include", "<stdio.h>"]);
         assert_eq!(code("Aufruf f(x) und main(void) und read_input(a)"), ["f", "main", "void", "read_input"]);
+    }
+
+    /// The printf table (S. 90): pointer types, hex and exponent literals; prose numbers stay plain.
+    #[test]
+    fn pointer_types_and_unmistakable_literals() {
+        assert_eq!(code("Zeigern char* bzw. void*"), ["char*", "void*"]);
+        assert_eq!(code("unsigned int a = 0xffffffff; gibt 7b als 0x7b"), ["unsigned", "int", "0xffffffff", "0x7b"]);
+        assert_eq!(code("Exponentialdarstellung, z.B. 1.4142136e+00"), ["1.4142136e+00"]);
+        assert!(code("Abschnitt 4.6 auf S. 90, also 3 Werte, 0xZZ und 12e").is_empty());
     }
 
     /// Regression guard: umlauts and `…` next to code never split a character.

@@ -220,3 +220,21 @@ fn a_table_too_wide_wraps_inside_its_columns_instead_of_repeating_the_header() {
     assert!(text.contains("1.4142136e+00") && text.contains("Prozentzeichen"), "{t:#?}");
     assert!(!t.iter().any(|l| l.starts_with("├") && t.iter().position(|x| x == l) > Some(3)), "no rules: the first cell tells rows apart\n{t:#?}");
 }
+
+#[test]
+fn table_cells_take_the_inline_c_colours() {
+    // a user: the printf table (S. 90) had no syntax colours, the prose around it had.
+    let src = "| Spezifizierer | Typ | Darstellungsart |
+|---|---|---|
+| s | char * | Zeichenkette |
+| u | unsigned int | ohne Vorzeichen |";
+    let d = doc(src, 70, Mode::Reader);
+    let coloured = |word: &str| d.rows.iter().flat_map(|r| r.line.spans.iter()).any(|s| s.content.trim() == word && s.style.fg.is_some());
+    assert!(coloured("char") && coloured("unsigned") && coloured("int"), "types are coloured");
+    assert!(!coloured("Zeichenkette"), "prose stays plain");
+    let t = rows(&d);
+    let w: Vec<usize> = t.iter().filter(|l| l.contains('│')).map(|l| l.chars().count()).collect();
+    assert!(w.len() >= 3 && w.iter().all(|&x| x == w[0]), "the columns still line up
+{}", t.join("
+"));
+}
