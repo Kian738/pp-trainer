@@ -205,3 +205,18 @@ fn nothing_is_wider_than_the_width() {
         assert!(d.rows.iter().all(|r| r.line.width() <= w), "width {w}: {:?}", rows(&d));
     }
 }
+
+#[test]
+fn a_table_too_wide_wraps_inside_its_columns_instead_of_repeating_the_header() {
+    // a user at 04.06d: one record per row repeated "Spezifizierer: … Typ: …" and did not read as a table.
+    let src = "| Spezifizierer | Typ | Darstellungsart |\n|---|---|---|\n| d oder i | int | Dezimalzahl mit Vorzeichen |\n| e oder E | double | Exponentialdarstellung, z.B. 1.4142136e+00 |\n| % |  | Prozentzeichen |";
+    let t = rows(&doc(src, 60, Mode::Reader));
+    assert!(t.iter().all(|l| l.chars().count() <= 60), "{t:#?}");
+    assert_eq!(t.iter().filter(|l| l.contains("Spezifizierer")).count(), 1, "the header once: {t:#?}");
+    assert!(t[1].starts_with("│ Spezifizierer │ Typ    │"), "{t:#?}");
+    let e = t.iter().position(|l| l.starts_with("│ e oder E")).expect("row");
+    assert!(t[e + 1].starts_with("│               │        │ "), "the long cell goes on in its column: {t:#?}");
+    let text = t.join(" ");
+    assert!(text.contains("1.4142136e+00") && text.contains("Prozentzeichen"), "{t:#?}");
+    assert!(!t.iter().any(|l| l.starts_with("├") && t.iter().position(|x| x == l) > Some(3)), "no rules: the first cell tells rows apart\n{t:#?}");
+}

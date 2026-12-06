@@ -551,8 +551,13 @@ def assemble(pages, voc, report):
                 report["label_nobox"].append((p["printed"], lab["key"]))
                 pending.append((len(out), p["printed"], lab["key"]))
     for idx, pn, key in reversed(pending):
-        while idx < len(out) and (out[idx]["k"] == "page" or (out[idx]["k"] == "p" and out[idx]["raw"][0].startswith("?"))):
-            idx += 1
+        # behind the quiz options, but not behind the page marker that follows the last one
+        j, last = idx, idx
+        while j < len(out) and (out[j]["k"] == "page" or (out[j]["k"] == "p" and out[j]["raw"][0].startswith("?"))):
+            j += 1
+            if out[j - 1]["k"] != "page":
+                last = j
+        idx = last
         empty = {"empty": True, "type": "c", "lines": [], "y0": 0, "y1": 0, "x0": 0, "x1": 0}
         out.insert(idx, {"k": "box", "box": empty, "y": 0, "printed": pn, "ex": key, "synthetic": True})
     return out
@@ -608,9 +613,10 @@ def render(blocks, voc, id_for_key):
                 b["s"] = b["e"] = len(lines)
                 b["dropped"] = True
                 continue
-            body.append("```" + bx["type"])
-            body += [] if bx["empty"] else bx["lines"]
-            body.append("```")
+            if not (bx["empty"] and b.get("synthetic")):  # a quiz anchor has no listing: no empty fence
+                body.append("```" + bx["type"])
+                body += [] if bx["empty"] else bx["lines"]
+                body.append("```")
         if lines:
             lines.append("")
         b["s"] = len(lines)

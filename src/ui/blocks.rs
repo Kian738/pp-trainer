@@ -328,16 +328,50 @@ fn prefixed_styled(row: Line<'static>) -> Line<'static> {
     Line::from(spans)
 }
 
-/// A grid when it fits, else one record per row. Cells are never cut.
+/// A grid; when it is too wide, the widest columns wrap their cells at word boundaries. Only a
+/// table whose words alone do not fit becomes one record per row. Cells are never cut.
+/// (a user at 04.06d: records repeat every header per row and do not read as a table.)
 fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<(Line<'static>, Option<Action>)> {
     let cols = rows.iter().map(Vec::len).chain([header.len()]).max().unwrap_or(0);
     if cols == 0 {
         return Vec::new();
     }
     let cell = |r: &[String], c: usize| r.get(c).cloned().unwrap_or_default();
-    let widths: Vec<usize> = (0..cols).map(|c| rows.iter().map(|r| cell(r, c).width()).chain([cell(header, c).width()]).max().unwrap_or(0)).collect();
-    let grid_w = widths.iter().sum::<usize>() + 3 * cols + 1;
-    if grid_w <= width { plain(grid(header, rows, &widths)) } else { plain(records(header, rows, cols, width)) }
+    let all = || rows.iter().map(Vec::as_slice).chain([header]);
+    let mut widths: Vec<usize> = (0..cols).map(|c| all().map(|r| cell(r, c).width()).max().unwrap_or(0)).collect();
+    let words: Vec<usize> = (0..cols).map(|c| all().flat_map(|r| cell(r, c).split_whitespace().map(UnicodeWidthStr::width).collect::<Vec<_>>()).max().unwrap_or(0).max(1)).collect();
+    let room = width.saturating_sub(3 * cols + 1);
+    // Whole words first; on a narrow panel a long word may break inside its cell.
+    let cut: Vec<usize> = words.iter().map(|&w| w.min(MIN_COL)).collect();
+    if cut.iter().sum::<usize>() > room {
+        return plain(records(header, rows, cols, width));
+    }
+    // Narrow the widest column that can still give, one column at a time: first down to its
+    // longest word, then (still too wide) into its words.
+    for floor in [&words, &cut] {
+        while widths.iter().sum::<usize>() > room {
+            let Some(c) = (0..cols).filter(|&c| widths[c] > floor[c]).max_by_key(|&c| widths[c]) else { break };
+            widths[c] -= 1;
+        }
+    }
+    plain(grid(header, rows, &widths))
+}
+
+/// The narrowest a column gets when its longest word does not fit.
+const MIN_COL: usize = 8;
+
+/// The rows of one table row: each cell wrapped to its column, the shorter ones padded.
+fn cell_lines(cells: &[String], widths: &[usize]) -> Vec<Vec<String>> {
+    let wrapped: Vec<Vec<String>> = widths
+        .iter()
+        .enumerate()
+        .map(|(c, &w)| {
+            let text = cells.get(c).map(String::as_str).unwrap_or("");
+            wrap_line(Line::from(text.to_string()), w).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim_end().to_string()).collect()
+        })
+        .collect();
+    let n = wrapped.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    (0..n).map(|k| wrapped.iter().map(|w| w.get(k).cloned().unwrap_or_default()).collect()).collect()
 }
 
 fn grid(header: &[String], rows: &[Vec<String>], widths: &[usize]) -> Vec<Line<'static>> {
@@ -345,21 +379,33 @@ fn grid(header: &[String], rows: &[Vec<String>], widths: &[usize]) -> Vec<Line<'
         let parts: Vec<String> = widths.iter().map(|w| "─".repeat(w + 2)).collect();
         Line::from(Span::styled(format!("{l}{}{r}", parts.join(m)), dim()))
     };
-    let row = |cells: &[String], style: Style| {
-        let mut spans = vec![Span::styled("│", dim())];
-        for (c, w) in widths.iter().enumerate() {
-            let text = cells.get(c).map(String::as_str).unwrap_or("");
-            let pad = w - text.width();
-            spans.push(Span::styled(format!(" {text}{} ", " ".repeat(pad)), style));
-            spans.push(Span::styled("│", dim()));
-        }
-        Line::from(spans)
+    let row = |cells: &[String], style: Style| -> Vec<Line<'static>> {
+        cell_lines(cells, widths)
+            .into_iter()
+            .map(|texts| {
+                let mut spans = vec![Span::styled("│", dim())];
+                for (text, w) in texts.iter().zip(widths) {
+                    let pad = w.saturating_sub(text.width());
+                    spans.push(Span::styled(format!(" {text}{} ", " ".repeat(pad)), style));
+                    spans.push(Span::styled("│", dim()));
+                }
+                Line::from(spans)
+            })
+            .collect()
     };
-    let mut out = vec![edge("┌", "┬", "┐"), row(header, bold())];
-    if !rows.is_empty() {
-        out.push(edge("├", "┼", "┤"));
+    let body: Vec<Vec<Line<'static>>> = rows.iter().map(|r| row(r, Style::default())).collect();
+    // Wrapped rows are told apart by their first cell; when that is empty or wraps too, a rule
+    // goes between the rows.
+    let first = |r: &Vec<String>| cell_lines(r, widths).iter().skip(1).any(|l| !l[0].is_empty()) || r.first().is_none_or(|c| c.trim().is_empty());
+    let rules = body.iter().any(|b| b.len() > 1) && rows.iter().any(first);
+    let mut out = vec![edge("┌", "┬", "┐")];
+    out.extend(row(header, bold()));
+    for (n, b) in body.into_iter().enumerate() {
+        if n == 0 || rules {
+            out.push(edge("├", "┼", "┤"));
+        }
+        out.extend(b);
     }
-    out.extend(rows.iter().map(|r| row(r, Style::default())));
     out.push(edge("└", "┴", "┘"));
     out
 }

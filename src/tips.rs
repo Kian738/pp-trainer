@@ -3,7 +3,7 @@
 
 use crate::write_task;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Stage {
     /// The output the program must print. Only when it is not already in his code as `// soll:`.
     Output(String),

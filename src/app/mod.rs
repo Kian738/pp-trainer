@@ -256,6 +256,8 @@ pub struct App {
     pub can_restore: bool,
     /// The file was put back on this visit: its file and backup, until Strg+Z or the next example.
     pub restored: Option<(PathBuf, PathBuf)>,
+    /// The example whose place is kept when he leaves it (none before the first is shown).
+    on_screen: Option<String>,
     /// The restore check must run again (a visit, or a change of the file).
     restore_check: bool,
     /// What the pointer is on (see [`Hover`]).
@@ -346,6 +348,7 @@ impl App {
             list: None,
             can_restore: false,
             restored: None,
+            on_screen: None,
             restore_check: false,
             hover: None,
             dragging: false,
@@ -410,6 +413,7 @@ impl App {
         if self.examples.is_empty() {
             return self.finish();
         }
+        self.remember_place();
         self.idx = i.min(self.examples.len() - 1);
         self.file = 0;
         self.results.clear();
@@ -429,6 +433,7 @@ impl App {
         self.restored = None;
         self.repo.done = None;
         self.restore_check = true;
+        self.restore_place(&name);
         self.state.current = Some(name);
         let _ = self.store.save(&self.state);
         self.touch();
@@ -502,6 +507,7 @@ impl App {
     }
 
     fn finish(&mut self) {
+        self.remember_place();
         self.phase = Phase::Done;
         self.state.current = None;
         let _ = self.store.save(&self.state);
@@ -547,6 +553,7 @@ impl App {
     /// Clean quit: the marker says the session ended.
     pub fn shutdown(&mut self) {
         self.remember_reader();
+        self.remember_place();
         let _ = self.store.save(&self.state);
         self.marker.active = false;
         self.touch();
@@ -558,6 +565,7 @@ mod keys;
 mod menu;
 pub use menu::MenuItem;
 mod nav;
+mod place;
 mod pointer;
 mod reader;
 mod restart;

@@ -13,7 +13,10 @@ use crate::content::Content;
 use crate::markup;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 /// Word-wraps `text` to `width` columns. Line breaks stay; blank lines are paragraph breaks.
 pub fn wrap(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
@@ -96,7 +99,34 @@ pub fn figure_max_rows(inner_h: usize) -> u16 {
 
 /// Source, task and figures. `panel_h` is the height of the whole right panel, not of the part
 /// the task scrolls in: a figure is fitted to the panel and scrolled into view.
-pub fn build(app: &App, width: usize, panel_h: usize) -> Task {
+pub fn build(app: &App, width: usize, panel_h: usize) -> Rc<Task> {
+    // Parsing and wrapping a long text with its Tipp took up to 15 ms a frame (a user: scrolling
+    // lags); a frame only scrolls, so the same inputs reuse the last build.
+    let key = build_key(app, width, panel_h);
+    if let Some(t) = LAST.with_borrow(|l| l.as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone())) {
+        return t;
+    }
+    let t = Rc::new(build_fresh(app, width, panel_h));
+    LAST.with_borrow_mut(|l| *l = Some((key, t.clone())));
+    t
+}
+
+thread_local! {
+    static LAST: RefCell<Option<(u64, Rc<Task>)>> = const { RefCell::new(None) };
+}
+
+/// Everything `build_fresh` reads, hashed.
+fn build_key(app: &App, width: usize, panel_h: usize) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (width, panel_h, app.graphics, app.cell, app.is_write(), app.script.is_some()).hash(&mut h);
+    (&app.content_error, app.figure_dir(), app.tips_revealed(), app.tip_row()).hash(&mut h);
+    if let Some(c) = &app.content {
+        (&c.task, c.page, &c.section, c.before.as_ref().map(|b| (&b.from, &b.to, b.line))).hash(&mut h);
+    }
+    h.finish()
+}
+
+fn build_fresh(app: &App, width: usize, panel_h: usize) -> Task {
     let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), fig_lines: Vec::new(), text_len: 0, meta: Vec::new(), header: false, tip_starts: Vec::new(), question: None };
     let Some(c) = &app.content else {
         if let Some(file) = &app.content_error {

@@ -26,6 +26,20 @@ pub struct State {
     pub script_at: Option<usize>,
     /// The furthest script line (0-based) he has had on screen in the reader.
     pub script_read: Option<usize>,
+    /// Where he was in each example he left: it opens there again.
+    pub places: std::collections::BTreeMap<String, Place>,
+}
+
+/// Where he was in one example.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    /// The task panel's scroll position (lines hidden below; `None` is the top).
+    pub task_off: Option<usize>,
+    /// First visible code line.
+    pub scroll: usize,
+    /// A prediction he had begun to type.
+    pub input: String,
 }
 
 pub trait Store {

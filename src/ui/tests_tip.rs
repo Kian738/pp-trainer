@@ -175,3 +175,16 @@ fn after_a_run_the_script_explanation_shows_as_a_tipp_even_when_none_was_asked_f
     let (s, _) = render(&a, 120, 30);
     assert!(s.contains("▎ Hex ist Basis 16."), "{s}");
 }
+
+#[test]
+fn scrolling_reuses_the_built_task_and_a_new_stage_rebuilds_it() {
+    // a user: scrolling lagged; every frame parsed and wrapped the whole text again.
+    let mut a = write_app(GAP, content(Some("ß: 3c"), "Erklärung.", "Schreibe."));
+    let first = super::task::build(&a, 60, 20);
+    a.on_key(Key::TaskDown);
+    assert!(std::rc::Rc::ptr_eq(&first, &super::task::build(&a, 60, 20)), "a scroll reuses it");
+    assert!(!std::rc::Rc::ptr_eq(&first, &super::task::build(&a, 50, 20)), "a new width rebuilds");
+    a.on_key(Key::Tip);
+    let t = super::task::build(&a, 60, 20);
+    assert!(t.tip_starts.len() == 1 && first.tip_starts.is_empty(), "a revealed stage rebuilds");
+}
