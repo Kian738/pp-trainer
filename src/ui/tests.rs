@@ -491,3 +491,22 @@ fn the_pane_under_the_pointer_gets_the_wheel() {
     assert_eq!(hits.wheel(px, py, true), Some(Key::Up));
     assert_eq!(hits.wheel(0, 0, true), None);
 }
+
+#[test]
+fn an_example_without_script_text_says_so() {
+    // a user: "bei Kapitel 5 und 6 fehlen fast alle Aufgabenstellungen"; a blank panel looked like a bug.
+    let m = MemContent::default();
+    m.put_script("# Skript\n");
+    let (s, _) = render(&app_with(m), 120, 24);
+    wants(&s, &["Zu dieser Aufgabe steht noch kein Text im Skript."]);
+    let m = MemContent::default();
+    m.put_script("# Skript\n");
+    m.put(NAME, "c", Content { task: "  \n".into(), ..Content::default() });
+    let (s, _) = render(&app_with(m), 120, 24);
+    wants(&s, &["Zu dieser Aufgabe steht noch kein Text im Skript."]);
+    let m = MemContent::default();
+    m.put_script("# Skript\n");
+    m.put(NAME, "c", Content { task: "Was gibt es aus?".into(), ..Content::default() });
+    let (s, _) = render(&app_with(m), 120, 24);
+    assert!(s.contains("Was gibt es aus?") && !s.contains("kein Text im Skript"), "{s}");
+}

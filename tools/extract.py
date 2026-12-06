@@ -657,10 +657,29 @@ def segment(blocks, lines, exs, report):
             return ""
         return txt
 
+    def is_q(b):
+        return b["k"] == "p" and re.match(r"^[a-z]\) ", b["text"]) is not None
+
+    # A question with the listing's own letter right below it ("b) Wieviele ...?" under 05.07b) belongs to
+    # that listing's task, not to the next example; it runs up to the next candidate, box or listing.
+    post = {}
+    for i, ex in enumerate(exs):
+        nxt = exs[i + 1]["bi"] if i + 1 < len(exs) else n
+        a = ex["bi"] + 1
+        while a < nxt and blocks[a]["k"] == "page":
+            a += 1
+        if a < nxt and is_q(blocks[a]) and blocks[a]["text"][0] == ex["id"][5:6]:
+            b = a + 1
+            while b < nxt and (blocks[b]["k"] == "page" or (blocks[b]["k"] in ("p", "bullet") and not is_cand(blocks[b]))):
+                b += 1
+            while b - 1 > a and blocks[b - 1]["k"] == "page":
+                b -= 1
+            post[i] = (a, b)
+
     for i, ex in enumerate(exs):
         L = ex["bi"]
         prevL = exs[i - 1]["bi"] if i else -1
-        lo = prevL + 1
+        lo = post[i - 1][1] if (i - 1) in post else prevL + 1
         R = list(range(lo, L))
         boxes_in = [j for j in R if blocks[j]["k"] == "box" and not blocks[j].get("dropped")]
         same = i > 0 and sec_num(ex["section"]) == sec_num(exs[i - 1]["section"])
@@ -669,6 +688,18 @@ def segment(blocks, lines, exs, report):
         else:
             after = [j for j in R if j > boxes_in[-1] and is_cand(blocks[j])]
             T = after[0] if after else L
+        # With no question or heading after the last box, the paragraphs between that box and the
+        # listing ("Betrachten Sie den nachfolgenden Code.") are the task; the previous example's
+        # explanation keeps them too.
+        lead = None
+        if boxes_in and same and T == L:
+            lead = next((j for j in R if j > boxes_in[-1] and blocks[j]["k"] != "page"), None)
+            # A sentence broken by a code box ("Bindet man <complex.h> ein, [box] stehen ...") starts
+            # before that box.
+            while (lead is not None and lead - 2 >= lo and blocks[lead]["k"] == "p" and blocks[lead]["text"][:1].islower()
+                   and blocks[lead - 1]["k"] == "box" and blocks[lead - 2]["k"] == "p"
+                   and not blocks[lead - 2]["text"].rstrip().endswith(".")):
+                lead -= 2
         hd = None
         if not same:
             title = norm_title(ex["section"])
@@ -709,11 +740,18 @@ def segment(blocks, lines, exs, report):
         if Eend > T:
             Eend = T
         ex["T"], ex["E"] = T, Eend
-        res[ex["id"]] = {"task": slice_text(blocks[T]["s"], blocks[L]["s"]), "line": blocks[T]["s"]}
+        TT = adj(lead, lo) if lead is not None else T
+        task = slice_text(blocks[TT]["s"], blocks[L]["s"])
+        if i in post:
+            a, b = post[i]
+            q = slice_text(blocks[a]["s"], blocks[b]["s"] if b < n else len(lines))
+            task = (task + "\n\n" + q).strip("\n") if task else q
+        res[ex["id"]] = {"task": task, "line": blocks[TT]["s"]}
         # explain of previous
         if i > 0:
             p = exs[i - 1]
-            res[p["id"]]["explain"] = slice_text(blocks[p["bi"]]["e"], blocks[Eend]["s"])
+            start = blocks[post[i - 1][1]]["s"] if (i - 1) in post else blocks[p["bi"]]["e"]
+            res[p["id"]]["explain"] = slice_text(start, blocks[Eend]["s"])
         # before
         bt = slice_text(blocks[Eend]["s"], blocks[T]["s"]) if (not same or i == 0) else ""
         res[ex["id"]]["beforetext"] = bt
@@ -726,7 +764,8 @@ def segment(blocks, lines, exs, report):
         elif i > 0 and same:
             pass
     last = exs[-1]
-    res[last["id"]]["explain"] = slice_text(blocks[last["bi"]]["e"], len(lines))
+    start = blocks[post[len(exs) - 1][1]]["s"] if (len(exs) - 1) in post and post[len(exs) - 1][1] < n else blocks[last["bi"]]["e"]
+    res[last["id"]]["explain"] = slice_text(start, len(lines))
     return res
 
 

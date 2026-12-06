@@ -68,12 +68,22 @@ pub struct FsContent {
 
 impl FsContent {
     fn found(&self, id: &str) -> Option<(PathBuf, Content)> {
+        self.found_as(id).or_else(|| self.found_as(short_key(id)?))
+    }
+
+    fn found_as(&self, name: &str) -> Option<(PathBuf, Content)> {
         self.dirs.iter().find_map(|d| {
-            let text = std::fs::read_to_string(d.join(format!("{id}.json"))).ok()?;
+            let text = std::fs::read_to_string(d.join(format!("{name}.json"))).ok()?;
             let c = serde_json::from_str(&text).ok()?;
             Some((d.clone(), c))
         })
     }
+}
+
+/// "05.07b" of "05.07b_implicit_cast_short": the extractor names a file by this key when the
+/// script prints only the key (a user: most tasks of chapter 5 had no text).
+fn short_key(id: &str) -> Option<&str> {
+    id.split_once('_').map(|(k, _)| k).filter(|k| !k.is_empty())
 }
 
 impl ContentSource for FsContent {
@@ -224,6 +234,18 @@ mod tests {
         let src = FsContent { dirs: vec![one, two] };
         assert_eq!(src.get("a").unwrap().task, "ok");
         assert_eq!(src.error("a"), None);
+    }
+
+    #[test]
+    fn a_file_named_by_the_short_key_is_found() {
+        let d = tmp("short");
+        std::fs::write(d.join("05.07b.json"), r#"{"task":"b) Welche?"}"#).unwrap();
+        let src = FsContent { dirs: vec![d.clone()] };
+        assert_eq!(src.get("05.07b_implicit_cast_short").map(|c| c.task).as_deref(), Some("b) Welche?"));
+        assert_eq!(src.dir_of("05.07b_implicit_cast_short"), Some(d.clone()));
+        assert!(src.get("05.07c_sizeof_addition").is_none(), "another key is not taken");
+        std::fs::write(d.join("05.07b_implicit_cast_short.json"), r#"{"task":"full"}"#).unwrap();
+        assert_eq!(src.get("05.07b_implicit_cast_short").map(|c| c.task).as_deref(), Some("full"), "the full name wins");
     }
 
     #[test]

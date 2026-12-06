@@ -97,6 +97,9 @@ pub fn figure_max_rows(inner_h: usize) -> u16 {
     inner_h.saturating_sub(2).min(u16::MAX as usize) as u16
 }
 
+/// Shown when the script has no text for the example (its pages are not in the script yet).
+const NO_TEXT: &str = "Zu dieser Aufgabe steht noch kein Text im Skript.";
+
 /// Source, task and figures. `panel_h` is the height of the whole right panel, not of the part
 /// the task scrolls in: a figure is fitted to the panel and scrolled into view.
 pub fn build(app: &App, width: usize, panel_h: usize) -> Rc<Task> {
@@ -128,15 +131,26 @@ fn build_key(app: &App, width: usize, panel_h: usize) -> u64 {
 
 fn build_fresh(app: &App, width: usize, panel_h: usize) -> Task {
     let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), fig_lines: Vec::new(), text_len: 0, meta: Vec::new(), header: false, tip_starts: Vec::new(), question: None };
+    // With a script but nothing for this example the panel says so instead of staying blank
+    // (a user: "bei Kapitel 5 und 6 fehlen fast alle Aufgabenstellungen").
+    let gap = app.script.is_some() && app.content.as_ref().is_none_or(|c| c.task.trim().is_empty());
     let Some(c) = &app.content else {
-        if let Some(file) = &app.content_error {
-            t.lines.push(Line::from(Span::styled(format!("Inhalt fehlerhaft: {file}"), dim())));
+        let note = match &app.content_error {
+            Some(file) => Some(format!("Inhalt fehlerhaft: {file}")),
+            None => gap.then(|| NO_TEXT.to_string()),
+        };
+        if let Some(note) = note {
+            t.lines.push(Line::from(Span::styled(note, dim())));
             t.lines.push(Line::default());
             t.text_len = t.lines.len();
             t.meta.resize(t.lines.len(), Meta::default());
         }
         return t;
     };
+    if gap {
+        t.lines.push(Line::from(Span::styled(NO_TEXT, dim())));
+        t.lines.push(Line::default());
+    }
     if let (Some(b), true) = (&c.before, app.script.is_some()) {
         let text = format!("davor im Skript: {}–{} ›", b.from, b.to);
         t.lines.push(Line::from(Span::styled(text, dim())));
