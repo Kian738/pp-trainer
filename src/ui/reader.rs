@@ -34,7 +34,7 @@ pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
     r.top.set(r.top.get().min(max));
     let top = r.top.get();
     if let Some(row) = doc.rows.get((top + view).min(total).saturating_sub(1)) {
-        r.seen.set(r.seen.get().max(row.block));
+        r.view_at(top, row.block, std::time::Instant::now());
     }
     let seen_row = doc.rows.iter().rposition(|row| row.block <= r.seen.get()).map_or(0, |k| k + 1);
     let x0 = area.x + (area.width.saturating_sub(1).saturating_sub(tw as u16)) / 2;

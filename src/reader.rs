@@ -7,6 +7,21 @@ use crate::ui::blocks::{Action, Doc, Head};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// How long a screen must stay still to count as read. A fling or a scrollbar drag passes pages
+/// far faster, so landing somewhere by accident does not move the read mark (a user: "wenn ich im
+/// Skript zu weit scrolle, denkt das Programm ich bin viel weiter als ich bin").
+pub const DWELL: Duration = Duration::from_secs(4);
+
+/// The view on screen and since when it has not moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rest {
+    pub top: usize,
+    /// The last block on screen.
+    pub bottom: usize,
+    pub since: Instant,
+}
 
 /// The parsed script and the folder its figures are relative to.
 pub struct Script {
@@ -37,8 +52,10 @@ pub struct Reader {
     pub sections: Option<Sections>,
     /// The scrollbar thumb is held: cells between the pointer and the thumb's first cell.
     pub drag: Option<usize>,
-    /// The furthest block (index into the script's items) that was on screen.
+    /// The furthest block (index into the script's items) that stayed on screen for [`DWELL`].
     pub seen: Cell<usize>,
+    /// The view on screen now; it adds to `seen` once it has rested long enough.
+    pub rest: Cell<Option<Rest>>,
 }
 
 impl Reader {
@@ -53,6 +70,27 @@ impl Reader {
             sections: None,
             drag: None,
             seen: Cell::new(0),
+            rest: Cell::new(None),
+        }
+    }
+
+    /// The view drawn at `now`: a view that moves away after resting [`DWELL`] counts as read.
+    pub fn view_at(&self, top: usize, bottom: usize, now: Instant) {
+        match self.rest.get() {
+            Some(r) if r.top == top && r.bottom == bottom => self.settle(now),
+            prev => {
+                if prev.is_some() {
+                    self.settle(now);
+                }
+                self.rest.set(Some(Rest { top, bottom, since: now }));
+            }
+        }
+    }
+
+    /// Counts the view on screen as read if it has rested long enough by `now`.
+    pub fn settle(&self, now: Instant) {
+        if let Some(r) = self.rest.get().filter(|r| now.saturating_duration_since(r.since) >= DWELL) {
+            self.seen.set(self.seen.get().max(r.bottom));
         }
     }
 }

@@ -89,6 +89,7 @@ impl App {
     pub(super) fn remember_reader(&mut self) {
         let (Some(r), Some(script)) = (self.reader.as_ref(), self.script.as_ref()) else { return };
         let Some((doc, _)) = self.reader_view() else { return };
+        r.settle(Instant::now());
         let line_of = |b: usize| script.items.get(b).map(|i| i.line);
         let at = doc.rows.get(r.top.get()).and_then(|row| line_of(row.block));
         let read = line_of(r.seen.get()).into_iter().chain(self.state.script_read).max();

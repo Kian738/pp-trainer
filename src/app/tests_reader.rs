@@ -422,3 +422,43 @@ fn closing_and_opening_the_script_comes_back_where_he_was_and_keeps_how_far_he_r
     a.on_key(Key::Menu);
     assert!(a.state.script_read >= read, "{:?} < {read:?}", a.state.script_read);
 }
+
+#[test]
+fn only_a_view_that_rested_counts_as_read() {
+    // a user: "wenn ich im Skript zu weit scrolle, denkt das Programm ich bin viel weiter als ich bin".
+    let mut a = opened();
+    let r = || a.reader.as_ref().unwrap();
+    shot(&a, 110, 32);
+    let first = r().rest.get().expect("a view").bottom;
+    // A fast pass to the end and back: nothing on the way counts.
+    for _ in 0..40 {
+        a.on_key(Key::Down);
+        shot(&a, 110, 32);
+    }
+    for _ in 0..40 {
+        a.on_key(Key::Up);
+        shot(&a, 110, 32);
+    }
+    let r = || a.reader.as_ref().unwrap();
+    assert!(r().seen.get() <= first, "{} > {first}", r().seen.get());
+    // A view that stays for the dwell counts once he moves on, and when he closes.
+    let back = |a: &App| {
+        let r = a.reader.as_ref().unwrap();
+        let mut rest = r.rest.get().unwrap();
+        rest.since = rest.since.checked_sub(crate::reader::DWELL).unwrap();
+        r.rest.set(Some(rest));
+        rest.bottom
+    };
+    for _ in 0..6 {
+        a.on_key(Key::Down);
+    }
+    shot(&a, 110, 32);
+    let rested = back(&a);
+    a.on_key(Key::Down);
+    shot(&a, 110, 32);
+    assert_eq!(a.reader.as_ref().unwrap().seen.get(), rested);
+    let last = back(&a);
+    a.on_key(Key::Menu);
+    let line = |b: usize| a.script.as_ref().unwrap().items[b].line;
+    assert_eq!(a.state.script_read, Some(line(last)));
+}
