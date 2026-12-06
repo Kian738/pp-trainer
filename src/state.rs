@@ -19,6 +19,9 @@ pub struct State {
     pub vscode_tip: bool,
     /// Width of the code pane he dragged the divider to; `None` is the automatic width.
     pub code_width: Option<u16>,
+    /// Rows of the output pane (border included) he dragged its top border to; `None` is the
+    /// automatic height.
+    pub output_rows: Option<u16>,
     /// The script line (0-based) at the top of the reader when he last closed it.
     pub script_at: Option<usize>,
     /// The furthest script line (0-based) he has had on screen in the reader.

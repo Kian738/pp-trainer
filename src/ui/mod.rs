@@ -6,6 +6,7 @@ mod inline;
 mod list;
 mod measure;
 mod menu;
+mod output;
 mod panel;
 mod reader;
 mod sections;
@@ -30,7 +31,10 @@ use ratatui::widgets::{Clear, Paragraph};
 pub struct Hits {
     /// A click there acts like the key.
     pub buttons: Vec<(Rect, Key)>,
+    /// The code pane (above the output pane in the result phase).
     pub code: Rect,
+    /// The output pane under the code, in the result phase (empty otherwise).
+    pub output: Rect,
     pub panel: Rect,
     /// The example list's box while it is open (the wheel scrolls it, nothing else gets it).
     pub list: Rect,
@@ -46,6 +50,10 @@ pub struct Hits {
     pub divider: Rect,
     /// The automatic code width for this example, the detent the divider snaps to.
     pub auto_code: u16,
+    /// The output pane's top border row, which is dragged to resize it (empty without the pane).
+    pub output_divider: Rect,
+    /// The automatic height of the output pane, the detent its border snaps to.
+    pub auto_output: u16,
     /// The reader's scrollbar column (empty outside the reader).
     pub scroll: Rect,
     /// The reader is on screen: the wheel scrolls it wherever the pointer is.
@@ -81,7 +89,10 @@ impl Hits {
         if inside(self.scroll, x, y) {
             return Some(Hover::Scrollbar);
         }
-        inside(self.divider, x, y).then_some(Hover::Divider)
+        if inside(self.divider, x, y) {
+            return Some(Hover::Divider);
+        }
+        inside(self.output_divider, x, y).then_some(Hover::OutputDivider)
     }
 
     /// The key a wheel turn at this point stands for: the pane under the pointer scrolls.
@@ -95,8 +106,17 @@ impl Hits {
         }
         if inside(self.code, x, y) {
             Some(if up { Key::CodeUp } else { Key::CodeDown })
-        } else if inside(self.panel, x, y) {
+        } else if inside(self.output, x, y) {
             Some(if up { Key::Up } else { Key::Down })
+        } else if inside(self.panel, x, y) {
+            // With the output pane on screen the arrow keys belong to it: the task has its own keys.
+            let task = self.output.width > 0;
+            Some(match (up, task) {
+                (true, false) => Key::Up,
+                (false, false) => Key::Down,
+                (true, true) => Key::TaskUp,
+                (false, true) => Key::TaskDown,
+            })
         } else {
             None
         }
@@ -198,9 +218,18 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         panel::done(f, app, rows[2]);
     } else {
         let (main, auto) = columns(app, rows[2]);
-        code::draw(f, app, main[0]);
+        let split = output::split(app, main[0]);
+        if let Some(code) = split.code {
+            code::draw(f, app, code);
+        }
+        if let Some(out) = split.output {
+            output::draw(f, app, out);
+            hits.output = out;
+            hits.output_divider = Rect { height: 1, ..out };
+            hits.auto_output = split.auto;
+        }
         panel::draw(f, app, gallery, main[1]);
-        hits.code = main[0];
+        hits.code = split.code.unwrap_or_default();
         hits.panel = main[1];
         hits.actions = app.metrics.borrow().action_rects.iter().copied().enumerate().map(|(i, r)| (r, i)).collect();
         if main[0].y == main[1].y {
@@ -224,6 +253,8 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         };
         hits.list = list::draw(f, ov, area, hover, &mut hits.rows);
         hits.code = Rect::default();
+        hits.output = Rect::default();
+        hits.output_divider = Rect::default();
         hits.panel = Rect::default();
     }
     if app.menu {
@@ -462,3 +493,5 @@ mod tests_mouse;
 mod tests_task;
 #[cfg(test)]
 mod tests_small;
+#[cfg(test)]
+mod tests_output;

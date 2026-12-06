@@ -61,6 +61,10 @@ impl App {
                 self.dragging = true;
                 vec![]
             }
+            Some(Hover::OutputDivider) => {
+                self.dragging_output = true;
+                vec![]
+            }
             Some(Hover::Action(i)) => {
                 let action = self.metrics.borrow().actions.get(i).cloned();
                 match action {
@@ -77,7 +81,8 @@ impl App {
                     Some(Action::Tip) => self.on_key(Key::Tip),
                     Some(Action::ToTask) => {
                         self.tip_jump = None;
-                        self.task_off = Some(self.metrics.borrow().task_max);
+                        let to = { let m = self.metrics.borrow(); m.question_off.unwrap_or(m.task_max) };
+                        self.task_off = Some(to);
                         vec![]
                     }
                     None => vec![],

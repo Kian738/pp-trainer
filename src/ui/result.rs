@@ -1,9 +1,8 @@
 //! The result panel's text: output, his prediction, warnings, what the script says.
 //! Built as styled lines, wrapped to the panel width; scrolling is the panel's business.
 
-use super::blocks::{self, Action, Mode};
+use super::blocks::Action;
 use super::wrap::wrap_line;
-use crate::markup;
 use super::{bold, dim};
 use crate::app::{App, FileResult};
 use crate::compare::{Comparison, Verdict};
@@ -70,7 +69,7 @@ pub fn lines(app: &App, r: &FileResult, file: &str, width: usize) -> (Vec<Line<'
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut acts: Vec<(usize, Action)> = Vec::new();
     body(&mut out, &mut acts, app, r);
-    script(&mut out, app.content.as_ref(), file, r.outcome.run.as_ref().filter(|_| r.outcome.compiled()).map(|x| x.stdout.as_str()), width);
+    script(&mut out, app.content.as_ref(), file, r.outcome.run.as_ref().filter(|_| r.outcome.compiled()).map(|x| x.stdout.as_str()));
     let mut pending = acts.into_iter().peekable();
     let (mut wrapped, mut rows) = (Vec::new(), Vec::new());
     for (i, l) in out.into_iter().enumerate() {
@@ -312,9 +311,9 @@ fn expected<'a>(c: &'a Content, file: &str) -> Option<&'a str> {
     c.expected.get(file).map(String::as_str).filter(|w| !w.trim().is_empty())
 }
 
-/// The script's own words: whether its output matches, and its explanation. Each part is
-/// left out when the content has nothing for it.
-fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdout: Option<&str>, width: usize) {
+/// What the script printed, when his output differs; left out when the content has nothing
+/// for this file.
+fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdout: Option<&str>) {
     let Some(c) = c else { return };
     if let (Some(want), Some(out)) = (expected(c, file), stdout)
         && normalized(want) != normalized(out)
@@ -324,12 +323,7 @@ fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdou
         let diff = diff::first_difference(want, out);
         lines.extend(want.lines().enumerate().map(|(i, l)| marked(l, diff.and_then(|d| d.mark_from(i, Side::Reference)), want_mark(), false)));
     }
-    if !c.explain.trim().is_empty() {
-        lines.push(Line::default());
-        lines.push(Line::from(Span::styled("Skript", bold())));
-        let doc = blocks::render(&markup::parse(c.explain.trim_end()), width, Mode::Task, &markup::label_of, 0);
-        lines.extend(doc.rows.into_iter().map(|r| r.line));
-    }
+    // The explanation is in the task panel (see `App::tips_revealed`).
 }
 
 #[cfg(test)]
@@ -349,18 +343,18 @@ mod tests {
     #[test]
     fn the_script_part_says_only_what_there_is() {
         let mut l = Vec::new();
-        script(&mut l, Some(&content("", "")), "p.c", Some("x\n"), 80);
+        script(&mut l, Some(&content("", "")), "p.c", Some("x\n"));
         assert!(l.is_empty(), "empty expected and empty explain: nothing");
-        script(&mut l, Some(&content("  \n", "Warum.")), "p.c", Some("x\n"), 80);
-        assert_eq!(text(&l), ["", "Skript", "Warum."], "blank expected counts as absent");
+        script(&mut l, Some(&content("  \n", "Warum.")), "p.c", Some("x\n"));
+        assert!(l.is_empty(), "blank expected counts as absent, the explanation is in the task panel");
         let mut l = Vec::new();
-        script(&mut l, Some(&content("a: 1  \n\n", "")), "p.c", Some("a: 1\n"), 80);
+        script(&mut l, Some(&content("a: 1  \n\n", "")), "p.c", Some("a: 1\n"));
         assert!(l.is_empty(), "a match is shown under the output, not here");
         let mut l = Vec::new();
-        script(&mut l, Some(&content("a: 1", "")), "p.c", Some("a: 2\n"), 80);
+        script(&mut l, Some(&content("a: 1", "")), "p.c", Some("a: 2\n"));
         assert_eq!(text(&l), ["", "Im Skript:", "a: 1"]);
         let mut l = Vec::new();
-        script(&mut l, Some(&content("a: 1", "")), "q.c", Some("a: 2\n"), 80);
+        script(&mut l, Some(&content("a: 1", "")), "q.c", Some("a: 2\n"));
         assert!(l.is_empty(), "no entry for this file");
     }
 

@@ -38,9 +38,11 @@ fn the_sticky_header_follows_the_text_that_scrolls_under_it() {
     let mut a = app_with(content(&two_sections()), false);
     let (s, _) = render(&a, 120, 24);
     let top = header_row(&s);
-    assert!(top.contains("4.5 Erste") && top.trim_end_matches(['│', ' ']).ends_with("S. 88"), "{top}");
+    // a user: "Der Titel steht oben doppelt." While the heading itself is on screen the header shows only the page.
+    assert!(!top.contains("4.5 Erste") && top.trim_end_matches(['│', ' ']).ends_with("S. 88"), "{top}");
     assert!(s.contains("a Absatz 0") && !s.contains("b Absatz 7"));
-    assert_eq!(s.matches("4.5 Erste").count(), 2, "at the very top the header and the heading itself both show it");
+    assert_eq!(s.matches("4.5 Erste").count(), 1, "at the very top the heading shows, the header does not repeat it");
+    assert!(top.contains("S. 88"), "the page stays in the header: {top}");
 
     a.task_off = Some(0);
     let (s, _) = render(&a, 120, 24);

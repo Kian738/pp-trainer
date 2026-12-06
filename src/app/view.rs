@@ -16,26 +16,33 @@ impl App {
         self.hint = Some(text.to_string());
     }
 
-    /// ↑ ↓ and the wheel over the panel: a line (or `page`) at a time. Both open at their
-    /// top; the task's offset counts lines hidden below, so "up" raises it.
+    /// ↑ ↓ and the wheel over the output pane: a line (or `page`) at a time. In the result phase
+    /// the arrow keys scroll the output pane; before it, the task.
     pub(super) fn scroll_panel(&mut self, up: bool, lines: usize) {
-        let m = self.metrics.borrow().clone();
         match self.phase {
             Phase::Result => {
-                self.result_off =
-                    if up { self.result_off.saturating_sub(lines) } else { (self.result_off + lines).min(m.result_max) };
+                let max = self.metrics.borrow().result_max;
+                // The pane may have grown since the offset was set: start from what is on screen.
+                let at = self.result_off.min(max);
+                self.result_off = if up { at.saturating_sub(lines) } else { (at + lines).min(max) };
             }
-            Phase::Predict | Phase::Running => {
-                let at = self.task_off.unwrap_or(m.task_max).min(m.task_max.max(m.text_end_off));
-                let to = if up { (at + lines).min(m.task_max.max(m.text_end_off)) } else { at.saturating_sub(lines) };
-                self.task_off = Some(to);
-            }
+            Phase::Predict | Phase::Running => self.scroll_task(up, lines),
             Phase::Done => {}
         }
     }
 
+    /// The task scrolls; its offset counts lines hidden below, so "up" raises it. Opens at its top.
+    pub(super) fn scroll_task(&mut self, up: bool, lines: usize) {
+        let m = self.metrics.borrow().clone();
+        let at = self.task_off.unwrap_or(m.task_max).min(m.task_max.max(m.text_end_off));
+        let to = if up { (at + lines).min(m.task_max.max(m.text_end_off)) } else { at.saturating_sub(lines) };
+        self.task_off = Some(to);
+    }
+
+    /// Rows of the pane the arrow keys scroll.
     pub(super) fn page(&self) -> usize {
-        self.metrics.borrow().page.max(1)
+        let m = self.metrics.borrow();
+        (if self.phase == Phase::Result { m.result_page } else { m.page }).max(1)
     }
 
     /// Alt+↑ ↓ and the wheel over the code.

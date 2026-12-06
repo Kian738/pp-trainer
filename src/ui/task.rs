@@ -60,6 +60,8 @@ pub struct Task {
     pub header: bool,
     /// The line each revealed Tipp stage starts at (its title), in order.
     pub tip_starts: Vec<usize>,
+    /// The `Aufgabe` row above what he is asked to do, when the text has more than that.
+    pub question: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -72,8 +74,12 @@ pub struct Meta {
 
 /// The sticky header for the line at the top of the view: the heading (else the example's
 /// section) at the left and `S. n` at the right, on one row of `width` columns.
-pub fn header_line(c: Option<&Content>, meta: Option<&Meta>, width: usize) -> Line<'static> {
-    let left = meta.and_then(|m| m.head.clone()).or_else(|| c.map(|c| c.section.trim().to_string()).filter(|s| !s.is_empty())).unwrap_or_default();
+/// A title that a row on screen already shows (`shown`) is left out: the page stays.
+pub fn header_line(c: Option<&Content>, meta: Option<&Meta>, shown: &[Line], width: usize) -> Line<'static> {
+    let mut left = meta.and_then(|m| m.head.clone()).or_else(|| c.map(|c| c.section.trim().to_string()).filter(|s| !s.is_empty())).unwrap_or_default();
+    if !left.is_empty() && shown.iter().any(|l| plain(l) == left.trim()) {
+        left.clear();
+    }
     let page = meta.map(|m| m.page).filter(|&p| p > 0).or_else(|| c.map(|c| c.page).filter(|&p| p > 0));
     let right = page.map(|p| format!("S. {p}")).unwrap_or_default();
     let room = width.saturating_sub(right.chars().count() + 2);
@@ -91,7 +97,7 @@ pub fn figure_max_rows(inner_h: usize) -> u16 {
 /// Source, task and figures. `panel_h` is the height of the whole right panel, not of the part
 /// the task scrolls in: a figure is fitted to the panel and scrolled into view.
 pub fn build(app: &App, width: usize, panel_h: usize) -> Task {
-    let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), fig_lines: Vec::new(), text_len: 0, meta: Vec::new(), header: false, tip_starts: Vec::new() };
+    let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), fig_lines: Vec::new(), text_len: 0, meta: Vec::new(), header: false, tip_starts: Vec::new(), question: None };
     let Some(c) = &app.content else {
         if let Some(file) = &app.content_error {
             t.lines.push(Line::from(Span::styled(format!("Inhalt fehlerhaft: {file}"), dim())));
@@ -120,8 +126,23 @@ pub fn build(app: &App, width: usize, panel_h: usize) -> Task {
     for m in &mut t.meta {
         m.page = first_page;
     }
-    for r in doc.rows {
-        t.meta.push(Meta { page: r.page, head: r.head.map(|h| doc.heads[h].text()), action: r.action });
+    // What he is asked to do gets its own label, in the colour of the mode: the script text
+    // above it is context. Figures placed after it move down by that row.
+    let base = t.lines.len();
+    let q = question_row(&doc.rows.iter().map(|r| plain(&r.line)).collect::<Vec<_>>());
+    if let Some(q) = q {
+        t.slots.iter_mut().filter(|s| s.top >= base + q).for_each(|s| s.top += 1);
+        t.fig_lines.iter_mut().filter(|l| **l >= base + q).for_each(|l| *l += 1);
+    }
+    let mode = if app.is_write() { super::panel::WRITE } else { super::ACCENT };
+    for (i, r) in doc.rows.into_iter().enumerate() {
+        let head = r.head.map(|h| doc.heads[h].text());
+        if q == Some(i) {
+            t.question = Some(t.lines.len());
+            t.meta.push(Meta { page: r.page, head: head.clone(), action: None });
+            t.lines.push(Line::from(Span::styled(QUESTION, bold().fg(mode))));
+        }
+        t.meta.push(Meta { page: r.page, head, action: r.action });
         t.lines.push(r.line);
     }
     t.header = c.page > 0 || !c.section.trim().is_empty() || !doc.heads.is_empty() || t.meta.iter().any(|m| m.page > 0);
@@ -174,6 +195,26 @@ fn place_figs(t: &mut Task, figs: &[blocks::FigAt], dir: Option<&std::path::Path
             t.slots.push(Slot { top: base + row, cols, rows, path: dir.join(&f.file), indent });
         }
     }
+}
+
+/// The label above what he is asked to do.
+pub const QUESTION: &str = "Aufgabe";
+
+fn plain(line: &Line) -> String {
+    line.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim().to_string()
+}
+
+/// The row where what he is asked to do starts: the first `a)`, else the last paragraph.
+/// `None` when that is where the text starts anyway (the whole text is the question).
+fn question_row(rows: &[String]) -> Option<usize> {
+    let label = |s: &str| {
+        let mut c = s.chars();
+        matches!((c.next(), c.next(), c.next()), (Some(l), Some(')'), Some(' ')) if l.is_ascii_lowercase())
+    };
+    let starts: Vec<usize> = (0..rows.len()).filter(|&i| !rows[i].is_empty() && (i == 0 || rows[i - 1].is_empty())).collect();
+    // Only a lettered row ("a) …") is surely the question: the last paragraph is often prose or an `@page` mark.
+    let q = rows.iter().position(|r| label(r))?;
+    (starts.first() != Some(&q)).then_some(q)
 }
 
 /// What the Tipp's rows start with.
@@ -237,7 +278,7 @@ mod tests {
 
     #[test]
     fn the_header_uses_what_is_known() {
-        let line = |c: &Content, m: Option<&Meta>, w| text(&[header_line(Some(c), m, w)]).remove(0);
+        let line = |c: &Content, m: Option<&Meta>, w| text(&[header_line(Some(c), m, &[], w)]).remove(0);
         let c = Content { section: "4.6 printf".into(), page: 95, ..Content::default() };
         assert_eq!(line(&c, None, 20), "4.6 printf     S. 95");
         let m = Meta { page: 97, head: Some("4.7 scanf".into()), action: None };
@@ -296,5 +337,14 @@ mod tests {
     fn paragraphs_start_after_blank_lines() {
         let lines = wrap("a\nb\n\nc\n\n\nd", 9, Style::default());
         assert_eq!(paragraph_starts(&lines), [0, 3, 6]);
+    }
+
+    #[test]
+    fn the_question_is_the_first_lettered_row_after_the_lead_in() {
+        let rows = |s: &str| s.split('\n').map(String::from).collect::<Vec<_>>();
+        assert_eq!(question_row(&rows("Text aus dem Skript.\n\na) Erweitern Sie\ndas Programm.\n\nb) Und dann")), Some(2));
+        assert_eq!(question_row(&rows("a) Gleich die Frage.\n\nb) Noch eine")), None, "nothing to find above it");
+        assert_eq!(question_row(&rows("Prosa.\n\nMehr Prosa.\n\n@page 101")), None, "without a lettered row no guess");
+        assert_eq!(question_row(&rows("Siehe Abschnitt a) oben.\n\nx")), None, "a letter inside a sentence is not a label");
     }
 }

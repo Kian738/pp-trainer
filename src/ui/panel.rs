@@ -1,8 +1,9 @@
-//! The right-hand panel. Before the run: the task, opened at its top, above a fixed
-//! block with the mode and, for a prediction, the field. After the run: the result, scrolled
-//! from its top, and the task again below it, so he can still read what was asked.
+//! The right-hand panel: always the task, opened at its top, above a fixed block with the mode
+//! and, for a prediction before the run, the field. After the run the block has the mode line
+//! only: the result is in its own pane under the code (see `output`), so the task, the revealed
+//! Tipp and the script link stay where they were.
 
-use super::{ACCENT, bold, dim, measure, result, task};
+use super::{ACCENT, bold, dim, measure, task};
 use super::blocks::Action;
 use crate::app::{App, Hover, Phase};
 use crate::figures::{Gallery, visible_band};
@@ -34,7 +35,7 @@ fn write_line(app: &App) -> Line<'static> {
     ])
 }
 
-fn block() -> Block<'static> {
+pub(super) fn block() -> Block<'static> {
     Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(dim()).padding(Padding::horizontal(1))
 }
 
@@ -44,44 +45,7 @@ pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) {
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-    match (app.phase, app.result(), app.file_name()) {
-        (Phase::Result, Some(r), Some(file)) => show_result(f, app, r, file, inner),
-        _ => show_task(f, app, gallery, inner),
-    }
-}
-
-/// From the top; a dim `↓ mehr` on the last row while there is more below. The task follows
-/// the result under its own heading (figures stay on F2).
-fn show_result(f: &mut Frame, app: &App, r: &crate::app::FileResult, file: &str, panel: Rect) {
-    let inner = measure::text_area(panel);
-    let (mut lines, acts) = result::lines(app, r, file, inner.width as usize);
-    let task_at = lines.len();
-    if let Some(c) = app.content.as_ref().filter(|c| !c.task.trim().is_empty()) {
-        lines.push(Line::default());
-        lines.push(Line::from(Span::styled("Aufgabe", bold())));
-        lines.extend(task::rich(&c.task, inner.width as usize));
-    }
-    let h = inner.height as usize;
-    let lines_len = lines.len();
-    let max = lines_len.saturating_sub(h);
-    let off = app.result_off.min(max);
-    let more = off < max;
-    let shown = if more { h - 1 } else { h };
-    {
-        let mut m = app.metrics.borrow_mut();
-        m.result_max = max;
-        m.page = h;
-    }
-    let mut visible: Vec<Line> = lines.into_iter().skip(off).take(shown).collect();
-    let rows = Rect { height: visible.len() as u16, ..inner };
-    act_rows(app, &mut visible, rows, |k| acts.iter().find(|(at, _)| *at == off + k).map(|(_, a)| a.clone()));
-    f.render_widget(Paragraph::new(visible), inner);
-    if more {
-        let row = Rect { y: inner.bottom() - 1, height: 1, ..inner };
-        let below = off + shown <= task_at && task_at < lines_len;
-        let hint = if below { "↓ mehr · darunter die Aufgabe" } else { "↓ mehr" };
-        f.render_widget(Paragraph::new(Line::from(Span::styled(hint, dim()))), row);
-    }
+    show_task(f, app, gallery, inner);
 }
 
 /// The fixed block at the bottom never moves; the task fills what is above it. A prediction
@@ -101,7 +65,9 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
     }
     fixed.push((Line::default(), 3));
     let mut cursor_x = None;
-    if !write {
+    // After the run the result is in the output pane; the block keeps the mode line only.
+    let asking = !write && app.phase != Phase::Result;
+    if asking {
         let text_width = inner.width.saturating_sub(2) as usize;
         let (shown, x) = visible(&app.input.text, app.input.cursor, text_width);
         cursor_x = Some(x);
@@ -110,7 +76,7 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
             fixed.push((Line::from(Span::styled("Tippen oder nur denken.", dim())), 4));
         }
     }
-    if app.phase == Phase::Running && !write {
+    if app.phase == Phase::Running && asking {
         fixed.push((Line::default(), 5));
         fixed.push((Line::from(Span::styled("kompiliert und läuft …", dim())), 5));
     }
@@ -135,7 +101,7 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
         scrolled_task(f, app, gallery, top, inner.height as usize);
     }
     if let Some((row, x)) = cursor
-        && app.phase != Phase::Running
+        && app.phase == Phase::Predict
         && !app.menu
         && (row as u16) < fixed_h
     {
@@ -190,13 +156,14 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
         m.task_max = task_max;
         m.text_end_off = text_end_off.min(task_max);
         m.page = h;
+        m.question_off = t.question.map(|q| len.saturating_sub(q + h - 1).min(task_max));
         m.figures = t.fig_lines.iter().map(|&l| len.saturating_sub(l + h - 1).min(task_max)).collect();
     }
     // The marker sits right above the text it counts; the text hangs from the bottom.
     let body_bottom = area.bottom() - u16::from(below);
     let body_y = if marker { body_bottom - (end - start) as u16 } else { area.y };
     if head_h > 0 {
-        f.render_widget(Paragraph::new(task::header_line(app.content.as_ref(), t.meta.get(start), area.width as usize)), head_area);
+        f.render_widget(Paragraph::new(task::header_line(app.content.as_ref(), t.meta.get(start), &t.lines[start..end], area.width as usize)), head_area);
     }
     let mut visible: Vec<Line> = t.lines[start..end].to_vec();
     clickable_rows(app, &t, start, &mut visible, Rect { y: body_y, height: (end - start) as u16, ..area });
@@ -232,7 +199,7 @@ fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'
 }
 
 /// `clickable_rows` for any panel: `action_at(k)` is what row `k` of `visible` does.
-fn act_rows(app: &App, visible: &mut [Line<'static>], rows: Rect, action_at: impl Fn(usize) -> Option<Action>) {
+pub(super) fn act_rows(app: &App, visible: &mut [Line<'static>], rows: Rect, action_at: impl Fn(usize) -> Option<Action>) {
     let mut m = app.metrics.borrow_mut();
     for (k, line) in visible.iter_mut().enumerate() {
         let Some(action) = action_at(k) else { continue };

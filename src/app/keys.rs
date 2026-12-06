@@ -55,6 +55,8 @@ impl App {
             Key::Down => self.scroll_panel(false, 1),
             Key::PanelPageUp => self.scroll_panel(true, self.page()),
             Key::PanelPageDown => self.scroll_panel(false, self.page()),
+            Key::TaskUp => self.scroll_task(true, 1),
+            Key::TaskDown => self.scroll_task(false, 1),
             Key::CodeUp => self.scroll_code(true),
             Key::CodeDown => self.scroll_code(false),
             Key::Tab | Key::BackTab if self.phase != Phase::Done => {

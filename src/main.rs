@@ -275,6 +275,11 @@ fn event_loop(
                             let width = (m.column + 1).saturating_sub(hits.code.x);
                             dirty |= app.drag_to(width, hits.auto_code);
                         }
+                        MouseEventKind::Drag(MouseButton::Left) if app.dragging_output => {
+                            // The pane runs from the pointer's row down to the bottom of the code column.
+                            let rows = hits.output.bottom().saturating_sub(m.row);
+                            dirty |= app.drag_output_to(rows, hits.auto_output);
+                        }
                         MouseEventKind::Drag(MouseButton::Left) if app.reader_dragging() => dirty |= app.reader_drag_to(m.row),
                         MouseEventKind::Up(MouseButton::Left) => dirty |= app.end_drag(),
                         MouseEventKind::Down(MouseButton::Left) => {

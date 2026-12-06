@@ -2,7 +2,8 @@
 
 use super::tests::{app_on, render};
 use super::*;
-use crate::app::Key;
+use crate::app::{Effect, Key};
+use crate::exec::Outcome;
 use crate::catalog::fake::FakeSource;
 use crate::content::Content;
 use crate::content::fake::MemContent;
@@ -144,4 +145,33 @@ fn after_a_tip_the_row_above_it_leads_back_to_the_task() {
     a.on_click(hits.spot(r.x + 2, r.y));
     let (s, _) = render(&a, 120, 24);
     assert!(s.contains("Absatz 0") && !s.contains("zur Aufgabe"), "back at the top of the task\n{s}");
+}
+
+#[test]
+fn the_question_is_labelled_and_back_to_the_task_lands_on_it() {
+    // a user: "zurück zur Aufgabe bringt mich nur nach ganz oben, und ich kann nicht erkennen wo genau die Aufgabe ist".
+    let lead = (0..30).map(|i| format!("Absatz {i}")).collect::<Vec<_>>().join("\n\n");
+    let task = format!("{lead}\n\na) Schreiben Sie das Programm.");
+    let out = (0..40).map(|i| format!("ß: {i}")).collect::<Vec<_>>().join("\n");
+    let mut a = write_app(GAP, content(Some(&out), "", &task));
+    a.on_key(Key::Tip);
+    let (s, hits) = render(&a, 120, 24);
+    let (r, _) = hits.actions.iter().find(|(r, _)| s.lines().nth(r.y as usize).is_some_and(|l| l.contains("zur Aufgabe"))).expect("clickable");
+    a.on_click(hits.spot(r.x + 2, r.y));
+    let (s, _) = render(&a, 120, 24);
+    let at = |n: &str| s.lines().position(|l| l.contains(n));
+    let (label, q) = (at("Aufgabe").expect("label"), at("a) Schreiben Sie").expect("question"));
+    assert_eq!(q, label + 1, "the label sits right above the question\n{s}");
+    assert!(!s.contains("Absatz 0"), "it lands on the question, not the top\n{s}");
+}
+
+#[test]
+fn after_a_run_the_script_explanation_shows_as_a_tipp_even_when_none_was_asked_for() {
+    // a user: "Soll das mit dem Tipp nicht immer gelesen werden? Also auch wenn man die Aufgabe so gelöst kriegt?"
+    let mut a = write_app(GAP, content(Some("ß: 3c"), "Hex ist Basis 16.", "Schreibe."));
+    let fx = a.on_key(Key::Right);
+    let job = fx.into_iter().find_map(|e| if let Effect::Run(j) = e { Some(j) } else { None }).expect("runs");
+    a.on_outcome(&job, Outcome { run: Some(super::tests::ran("ß: 3c\n")), ..Outcome::default() });
+    let (s, _) = render(&a, 120, 30);
+    assert!(s.contains("▎ Hex ist Basis 16."), "{s}");
 }

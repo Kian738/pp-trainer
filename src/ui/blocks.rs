@@ -30,7 +30,7 @@ pub enum Action {
     Tip,
     /// Open the script at this 0-based line.
     Before(usize),
-    /// Scroll the task panel back to the top of the task text.
+    /// Scroll the task panel back to what he is asked to do (the `Aufgabe` row, else the top).
     ToTask,
 }
 

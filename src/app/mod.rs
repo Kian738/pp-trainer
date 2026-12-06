@@ -38,6 +38,10 @@ pub enum Key {
     /// Scroll the code (Alt+↑ ↓, wheel over the code).
     CodeUp,
     CodeDown,
+    /// Scroll the task in the result phase, when the output pane has the arrow keys (the wheel
+    /// over the task panel).
+    TaskUp,
+    TaskDown,
     /// Previous and next example.
     PageUp,
     PageDown,
@@ -83,6 +87,8 @@ pub enum Hover {
     Outside,
     /// The line between the code and the task: drag it to resize.
     Divider,
+    /// The top border of the output pane: drag it to resize the pane.
+    OutputDivider,
     /// A clickable row of the task text (see `Metrics::actions`): index of the row in the last frame.
     Action(usize),
     /// The reader's scrollbar.
@@ -164,8 +170,12 @@ pub struct Metrics {
     pub result_max: usize,
     /// Rows of the right panel, for a page.
     pub page: usize,
+    /// Rows of the output pane's text, for a page of the result.
+    pub result_page: usize,
     /// `task_off` that puts each figure at the top of the task area.
     pub figures: Vec<usize>,
+    /// The task offset that puts the `Aufgabe` row at the top.
+    pub question_off: Option<usize>,
     /// Largest code scroll, once the code pane has been drawn.
     pub code_max: Option<usize>,
     /// The clickable rows of the last frame's task text and where they are (same order).
@@ -196,6 +206,8 @@ pub struct App {
     pub tips_shown: usize,
     /// The stage to scroll the task to once the next frame has measured it.
     pub tip_jump: Option<usize>,
+    /// The panel already scrolled to the script's explanation after a run of this example.
+    pub explained: bool,
     /// Result panel: lines scrolled down from the top.
     pub result_off: usize,
     pub metrics: RefCell<Metrics>,
@@ -250,6 +262,8 @@ pub struct App {
     pub hover: Option<Hover>,
     /// The divider is held down and follows the pointer.
     pub dragging: bool,
+    /// The output pane's top border is held down and follows the pointer.
+    pub dragging_output: bool,
     /// The "wartet" dot is bright (every 600 ms; the shell sets it).
     pub blink: bool,
     /// No animation and no colour: the dot stays still (`NO_COLOR`, `TERM=dumb`, reduced motion).
@@ -305,6 +319,7 @@ impl App {
             task_off: None,
             tips_shown: 0,
             tip_jump: None,
+            explained: false,
             result_off: 0,
             metrics: RefCell::new(Metrics::default()),
             menu: false,
@@ -334,6 +349,7 @@ impl App {
             restore_check: false,
             hover: None,
             dragging: false,
+            dragging_output: false,
             blink: true,
             still: false,
             repo: crate::course::Repo::default(),
@@ -402,6 +418,7 @@ impl App {
         self.pending.clear();
         self.queued = false;
         self.tips_shown = 0;
+        self.explained = false;
         self.error = None;
         self.reset_scroll();
         let name = self.examples[self.idx].name.clone();

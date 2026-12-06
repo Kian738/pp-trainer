@@ -37,6 +37,7 @@ impl App {
             self.result_off = 0;
             if self.phase != Phase::Done && !self.pending.iter().any(|p| p.job.file == job.file) {
                 self.phase = Phase::Result;
+                self.show_explanation();
             }
         }
         self.touch();

@@ -93,7 +93,8 @@ fn result_screen_with_a_wrong_word_and_a_warning() {
     typed(&mut a, "b: 255");
     let w = Diag { kind: Kind::Warning, line: 5, col: 11, message: "overflow in conversion".into(), flag: Some("-Woverflow".into()) };
     answer(&mut a, "b: 4294967295\n", vec![w]);
-    let (s, hits) = render(&a, 120, 24);
+    // Tall enough for the whole result: the output pane holds at most 40 % of the code column.
+    let (s, hits) = render(&a, 120, 40);
     wants(&s, &["Ausgabe", "Exit 0 · 12 ms", "b: 4294967295", "Deine Vorhersage", "b: 255", "Zeile 1 anders", "Warnung", "Z. 5", "-Woverflow", "← nochmal", "Enter weiter", "▌"]);
     let keys: Vec<Key> = hits.buttons.iter().map(|h| h.1).collect();
     assert!(keys.contains(&Key::Left) && keys.contains(&Key::Enter));
@@ -312,16 +313,16 @@ fn a_long_explanation_scrolls_and_says_there_is_more() {
     c.explain = (0..80).map(|i| format!("Erklärung Zeile {i}")).collect::<Vec<_>>().join("\n");
     let mut a = with_content(c);
     answer(&mut a, "b: 255\n", vec![]);
+    // After the run the explanation is a revealed Tipp in the task panel, scrolled to its start.
     let (s, _) = render(&a, 120, 30);
-    wants(&s, &["↓ mehr", "Ausgabe"]);
+    wants(&s, &["Ausgabe", "▎ Erklärung Zeile 0"]);
     assert!(!s.contains("Erklärung Zeile 79"));
-    for _ in 0..30 {
-        a.on_key(Key::PanelPageDown);
+    for _ in 0..100 {
+        a.on_key(Key::TaskDown);
         render(&a, 120, 30);
     }
     let (s, _) = render(&a, 120, 30);
     wants(&s, &["Erklärung Zeile 79"]);
-    assert!(!s.contains("↓ mehr"), "{s}");
 }
 
 #[test]
@@ -397,7 +398,8 @@ fn a_program_that_reads_input_warns_that_its_values_are_random() {
     let mut a = app_on(src, MemContent::default());
     answer(&mut a, "0\n", vec![]);
     let (s, _) = render(&a, 200, 24);
-    wants(&s, &["liest Eingabe (scanf) – pp gibt keine Eingabe, die Werte sind zufällig"]);
+    // The output pane is as wide as the code column: the line wraps.
+    wants(&s, &["liest Eingabe (scanf) – pp gibt keine Eingabe, die Werte sind", "zufällig"]);
 }
 
 #[test]
