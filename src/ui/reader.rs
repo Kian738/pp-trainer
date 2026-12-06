@@ -56,7 +56,10 @@ pub fn draw(f: &mut Frame, app: &App) -> Hits {
             actions.push(action.clone());
             let i = actions.len() - 1;
             hits.actions.push((rect, i));
-            if app.hover == Some(Hover::Action(i)) {
+            if let Some(badge) = super::blocks::copy_badge(app, action) {
+                let line = super::blocks::with_badge(row.line.clone(), badge, rect.width as usize);
+                f.render_widget(Paragraph::new(line), rect);
+            } else if app.hover == Some(Hover::Action(i)) {
                 hover_row(f, rect, row, action);
             }
         }

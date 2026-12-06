@@ -219,7 +219,10 @@ fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'
     for (k, line) in visible.iter_mut().enumerate() {
         let Some(action) = t.meta.get(start + k).and_then(|x| x.action.clone()) else { continue };
         let index = m.actions.len();
-        if app.hover == Some(Hover::Action(index)) {
+        if let Some(badge) = super::blocks::copy_badge(app, &action) {
+            // Right after the click the row answers in place, hovered or not.
+            *line = super::blocks::with_badge(std::mem::take(line), badge, rows.width as usize);
+        } else if app.hover == Some(Hover::Action(index)) {
             // The whole row is reversed, so it reads as one button.
             let width = rows.width as usize;
             let hint = if matches!(action, Action::Copy(_)) && line.width() + 2 + COPY_HINT.chars().count() <= width { COPY_HINT } else { "" };

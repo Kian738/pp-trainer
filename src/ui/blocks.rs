@@ -358,3 +358,27 @@ fn prefixed_spaces(n: usize, row: Line<'static>) -> Line<'static> {
 #[cfg(test)]
 #[path = "blocks_tests.rs"]
 mod tests;
+
+/// What a command row says right after it was clicked: `✓ kopiert` in green, or that it failed.
+pub fn copy_badge(app: &crate::app::App, action: &Action) -> Option<Span<'static>> {
+    let Action::Copy(cmd) = action else { return None };
+    let ok = app.copy_flash(cmd)?;
+    Some(if ok {
+        Span::styled(COPIED, bold().fg(ratatui::style::Color::Black).bg(ratatui::style::Color::Green))
+    } else {
+        Span::styled(" ✗ ging nicht ", bold().fg(ratatui::style::Color::White).bg(ratatui::style::Color::Red))
+    })
+}
+
+/// The badge a copied row carries for the toast's two seconds.
+pub const COPIED: &str = " ✓ kopiert ";
+
+/// `line` cut to leave room for `badge`, which sits at the right end of a row `width` wide.
+pub fn with_badge(line: Line<'static>, badge: Span<'static>, width: usize) -> Line<'static> {
+    let room = width.saturating_sub(badge.content.width() + 1);
+    let mut spans = super::wrap::clip_spans(line.spans, room);
+    let used: usize = spans.iter().map(|s| s.content.width()).sum();
+    spans.push(Span::raw(" ".repeat(width.saturating_sub(used + badge.content.width()))));
+    spans.push(badge);
+    Line::from(spans)
+}

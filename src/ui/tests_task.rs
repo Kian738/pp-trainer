@@ -124,6 +124,48 @@ fn a_command_row_says_what_a_click_does_and_copies_the_command_alone() {
     assert_eq!(a.toast(), Some("kopiert: git clone https://x.y/z.git"));
 }
 
+/// Regression (a user, 06.12.): a click on a command changed nothing on screen. The row itself
+/// now answers with a green badge for the toast's two seconds, then reads as before.
+#[test]
+fn a_clicked_command_row_answers_in_place_until_the_toast_goes() {
+    let task = "Tippe:
+
+```term
+user@pc:~/pp$ git clone https://x.y/z.git  # holen
+```";
+    let mut a = app_with(content(task), true);
+    let (_, hits) = render(&a, 120, 24);
+    let (r, _) = hits.actions[0];
+    let (fake, _) = crate::clipboard::fake::Fake::new(true);
+    a.set_clipboard(Box::new(fake));
+    a.on_click(hits.spot(r.x + 2, r.y));
+    a.on_hover(None);
+    let b = buffer(&a, 120, 24);
+    let row = row_text(&b, r.y, r.x, r.right());
+    assert!(row.contains("git clone") && row.trim_end().ends_with("✓ kopiert"), "{row}");
+    assert_eq!(b[(r.right() - 3, r.y)].bg, ratatui::style::Color::Green);
+    a.expire_toast_for_test();
+    assert!(a.toast_expired());
+    let row = row_text(&buffer(&a, 120, 24), r.y, r.x, r.right());
+    assert!(!row.contains("kopiert"), "{row}");
+}
+
+/// A failed copy says so on the row, never silently.
+#[test]
+fn a_failed_copy_says_so_on_the_row() {
+    let task = "```term
+user@pc:~/pp$ ls
+```";
+    let mut a = app_with(content(task), true);
+    let (_, hits) = render(&a, 120, 24);
+    let (r, _) = hits.actions[0];
+    let (fake, _) = crate::clipboard::fake::Fake::new(false);
+    a.set_clipboard(Box::new(fake));
+    a.on_click(hits.spot(r.x + 2, r.y));
+    let row = row_text(&buffer(&a, 120, 24), r.y, r.x, r.right());
+    assert!(row.contains("✗ ging nicht"), "{row}");
+}
+
 /// The panel with a code block, a terminal box and the davor line, as text (printed with
 /// `cargo test -- --nocapture the_panel_dump`).
 #[test]

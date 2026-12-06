@@ -251,6 +251,8 @@ pub struct App {
     clipboard: Box<dyn crate::clipboard::Clipboard>,
     /// The footer's answer to a copy, and when it was given.
     toast: Option<(String, std::time::Instant)>,
+    /// The command the last copy was for: its row answers in place while the toast is fresh.
+    copied: Option<String>,
     src: Box<dyn Source>,
     content_src: Box<dyn ContentSource>,
     store: Box<dyn Store>,
@@ -323,6 +325,7 @@ impl App {
             reader: None,
             clipboard: Box::new(crate::clipboard::NoClipboard),
             toast: None,
+            copied: None,
             src,
             content_src,
             store,

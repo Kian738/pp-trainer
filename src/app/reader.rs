@@ -328,6 +328,13 @@ impl App {
     pub(super) fn copy_command(&mut self, cmd: &str) {
         let text = if self.clipboard.copy(cmd) { format!("kopiert: {cmd}") } else { "Kopieren ging nicht".to_string() };
         self.toast = Some((text, Instant::now()));
+        self.copied = Some(cmd.to_string());
+    }
+
+    /// For the row of `cmd`, right after it was clicked: whether the copy worked.
+    pub fn copy_flash(&self, cmd: &str) -> Option<bool> {
+        let t = self.toast()?;
+        (self.copied.as_deref() == Some(cmd)).then(|| t.starts_with("kopiert"))
     }
 
     /// The footer's answer to the last copy, while it is still fresh.
@@ -347,6 +354,7 @@ impl App {
         let gone = self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() >= TOAST);
         if gone {
             self.toast = None;
+            self.copied = None;
         }
         gone
     }
