@@ -2,7 +2,9 @@
 
 use super::wrap::clip_spans;
 use super::{ACCENT, bold, dim};
-use crate::app::App;
+use crate::app::{App, Hover, NumberSpot};
+use crate::app::variant::literal;
+use unicode_width::UnicodeWidthStr;
 use crate::diag::Kind;
 use crate::highlight::{self, Tok};
 use ratatui::Frame;
@@ -33,6 +35,10 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let num_w = total.max(1).to_string().len();
     let mut in_block = false;
     let mut lines = Vec::with_capacity(total);
+    // Rows of text and the first one shown, for the rectangles of the numbers he can drag.
+    let inner_h = area.height.saturating_sub(2) as usize;
+    let scroll = app.scroll.min(total.saturating_sub(inner_h));
+    let grab = app.variants_allowed();
     for (i, raw) in app.code.lines().enumerate() {
         let text = raw.replace('\t', "    ");
         let n = i + 1;
@@ -43,12 +49,35 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
             },
             Span::styled(format!("{n:>num_w$}  "), dim()),
         ];
+        let mut nth = 0;
         for (t, r) in highlight::line(&text, &mut in_block) {
-            spans.push(Span::styled(text[r].to_string(), tok_style(t)));
+            let mut style = tok_style(t);
+            if t == Tok::Number
+                && let Some((_, value)) = literal(&text[r.clone()]).filter(|_| grab)
+            {
+                // Where it is on screen: border, marker, line number and two spaces, then the text so far.
+                let x = area.x + 2 + (num_w + 2) as u16 + text[..r.start].width() as u16;
+                let right = area.right().saturating_sub(1);
+                let (row, rows) = (i.wrapping_sub(scroll), inner_h);
+                if x < right && i >= scroll && row < rows {
+                    let width = (text[r.clone()].width() as u16).min(right - x);
+                    let rect = Rect { x, y: area.y + 1 + row as u16, width, height: 1 };
+                    let mut m = app.metrics.borrow_mut();
+                    let hot = app.hover == Some(Hover::Number(m.numbers.len()));
+                    let changed = app.variant.as_ref().is_some_and(|v| v.is_at(i, nth));
+                    if changed {
+                        style = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                    } else if hot {
+                        style = style.add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
+                    }
+                    m.numbers.push(NumberSpot { rect, line: i, nth, value });
+                }
+                nth += 1;
+            }
+            spans.push(Span::styled(text[r].to_string(), style));
         }
         lines.push(Line::from(clip_spans(spans, area.width.saturating_sub(2) as usize)));
     }
-    let inner_h = area.height.saturating_sub(2) as usize;
     let max = total.saturating_sub(inner_h);
     app.metrics.borrow_mut().code_max = Some(max);
     let scroll = app.scroll.min(max) as u16;

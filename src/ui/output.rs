@@ -62,7 +62,15 @@ pub(super) fn split(app: &App, col: Rect) -> Split {
 /// The box, from the top of the text; a dim `↓ mehr` on the last row while there is more below.
 pub(super) fn draw(f: &mut Frame, app: &App, area: Rect) {
     let inner = block().inner(area);
-    f.render_widget(block(), area);
+    let v = app.variant.as_ref();
+    let mut frame = block();
+    if let Some(v) = v {
+        // What the lines say: this is not the real result.
+        frame = frame.title(Line::from(Span::styled(format!(" {} ", v.label()), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))));
+    } else if matches!(app.hover, Some(Hover::Number(_))) {
+        frame = frame.title_bottom(Line::from(Span::styled(" Zahl ziehen ←→ ", dim())).right_aligned());
+    }
+    f.render_widget(frame, area);
     if app.dragging_output || app.hover == Some(Hover::OutputDivider) {
         // The border that is grabbed, like the divider between the columns.
         let accent = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
@@ -75,7 +83,14 @@ pub(super) fn draw(f: &mut Frame, app: &App, area: Rect) {
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-    let (lines, acts) = result::lines(app, r, file, inner.width as usize);
+    let width = inner.width as usize;
+    // A dragged number: the old output stays (dimmed) while it is held, then "läuft …", then its own.
+    let shown = v.and_then(|v| v.outcome.as_ref().map(|o| result::variant_lines(app, o, width)));
+    let (lines, acts) = match (v, shown) {
+        (Some(v), _) if v.running() && !v.held() => (vec![Line::from(Span::styled("läuft …", dim()))], vec![]),
+        (_, Some(s)) => s,
+        _ => result::lines(app, r, file, width),
+    };
     let h = inner.height as usize;
     let max = lines.len().saturating_sub(h);
     let off = app.result_off.min(max);
@@ -89,7 +104,8 @@ pub(super) fn draw(f: &mut Frame, app: &App, area: Rect) {
     let mut visible: Vec<Line> = lines.into_iter().skip(off).take(shown).collect();
     let rows = Rect { height: visible.len() as u16, ..inner };
     act_rows(app, &mut visible, rows, |k| acts.iter().find(|(at, _)| *at == off + k).map(|(_, a)| a.clone()));
-    f.render_widget(Paragraph::new(visible), inner);
+    let body = Paragraph::new(visible).style(if v.is_some_and(|v| v.held()) { dim() } else { Style::default() });
+    f.render_widget(body, inner);
     if more {
         let row = Rect { y: inner.bottom() - 1, height: 1, ..inner };
         f.render_widget(Paragraph::new(Line::from(Span::styled("↓ mehr", dim()))), row);

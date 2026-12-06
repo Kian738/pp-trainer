@@ -20,6 +20,11 @@ impl App {
     /// A run finished. Counts only while its job is pending: leaving the example drops all
     /// pending runs, and a newer run of the same file replaces older ones.
     pub fn on_outcome(&mut self, job: &Job, outcome: Outcome) {
+        // A "what if" run only shows; it is never a result (no grade, no card, no run count).
+        if self.variant.as_ref().is_some_and(|v| v.is_pending(job.id)) {
+            self.on_variant_outcome(outcome);
+            return;
+        }
         let Some(at) = self.pending.iter().position(|p| p.job.id == job.id) else { return };
         let done = self.pending[at].clone();
         self.pending.retain(|p| !(p.job.file == job.file && p.job.id <= job.id));

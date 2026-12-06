@@ -93,6 +93,8 @@ pub enum Hover {
     Action(usize),
     /// The reader's scrollbar.
     Scrollbar,
+    /// A number literal in the code (index into `Metrics::numbers`): drag it.
+    Number(usize),
 }
 
 /// Work for the shell around the app.
@@ -101,6 +103,8 @@ pub enum Effect {
     Run(Job),
     /// Compile in the background, never run: the file is on screen or next.
     Prebuild(Job),
+    /// Run the example with `code` instead of its file, in a copy of its folder (a "what if").
+    RunVariant { job: Job, code: String },
     /// Open a source file in the editor at a line (1-based).
     Edit { path: PathBuf, line: usize },
     /// Open a figure in the system's viewer.
@@ -157,34 +161,6 @@ struct Pending {
     job: Job,
     from_save: bool,
     prediction: String,
-}
-
-/// What the last frame measured; the scroll keys need it. Written by `ui::draw`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Metrics {
-    /// Largest `task_off` (lines hidden above when scrolled to the top).
-    pub task_max: usize,
-    /// `task_off` that shows the end of the task text (figures come after it).
-    pub text_end_off: usize,
-    /// Largest `result_off`.
-    pub result_max: usize,
-    /// Rows of the right panel, for a page.
-    pub page: usize,
-    /// Rows of the output pane's text, for a page of the result.
-    pub result_page: usize,
-    /// `task_off` that puts each figure at the top of the task area.
-    pub figures: Vec<usize>,
-    /// The task offset that puts the `Aufgabe` row at the top.
-    pub question_off: Option<usize>,
-    /// Largest code scroll, once the code pane has been drawn.
-    pub code_max: Option<usize>,
-    /// The clickable rows of the last frame's task text and where they are (same order).
-    pub actions: Vec<crate::ui::blocks::Action>,
-    pub action_rects: Vec<ratatui::layout::Rect>,
-    /// `task_off` that puts the stage the Tipp just revealed at the top of the task area.
-    pub tip_off: Option<usize>,
-    /// The last frame was too small to draw (only a message): Esc and Strg+L open nothing.
-    pub too_small: bool,
 }
 
 pub struct App {
@@ -266,6 +242,8 @@ pub struct App {
     pub dragging: bool,
     /// The output pane's top border is held down and follows the pointer.
     pub dragging_output: bool,
+    /// A number of the code dragged to another value, and what that run says (see `variant`).
+    pub variant: Option<Variant>,
     /// The "wartet" dot is bright (every 600 ms; the shell sets it).
     pub blink: bool,
     /// No animation and no colour: the dot stays still (`NO_COLOR`, `TERM=dumb`, reduced motion).
@@ -353,6 +331,7 @@ impl App {
             hover: None,
             dragging: false,
             dragging_output: false,
+            variant: None,
             blink: true,
             still: false,
             repo: crate::course::Repo::default(),
@@ -516,6 +495,8 @@ impl App {
 
     fn load_code(&mut self) {
         self.scroll = 0;
+        // The file is read again: what a dragged number changed is gone.
+        self.variant = None;
         self.code = match (self.current(), self.file_name()) {
             (Some(e), Some(f)) => self.src.read(&e.name, f).unwrap_or_default(),
             _ => String::new(),
@@ -562,6 +543,10 @@ impl App {
 
 mod divider;
 mod keys;
+mod metrics;
+pub use metrics::Metrics;
+pub mod variant;
+pub use variant::{NumberSpot, Variant};
 mod menu;
 pub use menu::MenuItem;
 mod nav;
@@ -581,6 +566,8 @@ mod tests_ux;
 mod tests_list;
 #[cfg(test)]
 mod tests_files;
+#[cfg(test)]
+mod tests_variant;
 #[cfg(test)]
 mod tests_menu;
 #[cfg(test)]

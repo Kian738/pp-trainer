@@ -81,6 +81,23 @@ pub fn lines(app: &App, r: &FileResult, file: &str, width: usize) -> (Vec<Line<'
     (wrapped, rows)
 }
 
+/// The output of a "what if" run (a dragged number): what the program printed or why it did not
+/// build, nothing about his prediction.
+pub fn variant_lines(app: &App, outcome: &Outcome, width: usize) -> (Vec<Line<'static>>, Vec<(usize, Action)>) {
+    let r = FileResult { outcome: outcome.clone(), prediction: String::new(), comparison: None, from_save: false };
+    let (mut out, mut acts) = (Vec::new(), Vec::new());
+    body(&mut out, &mut acts, app, &r);
+    let (mut wrapped, mut rows) = (Vec::new(), Vec::new());
+    let mut pending = acts.drain(..).peekable();
+    for (i, l) in out.into_iter().enumerate() {
+        if let Some((_, a)) = pending.next_if(|(at, _)| *at == i) {
+            rows.push((wrapped.len(), a));
+        }
+        wrapped.extend(wrap_line(l, width));
+    }
+    (wrapped, rows)
+}
+
 /// Where Enter goes on a build that did not compile: the first error that names a line.
 /// `None` for link errors, a problem before the build, or a build that passed.
 pub fn first_error(o: &Outcome) -> Option<&Diag> {

@@ -280,13 +280,19 @@ fn event_loop(
                             let rows = hits.output.bottom().saturating_sub(m.row);
                             dirty |= app.drag_output_to(rows, hits.auto_output);
                         }
+                        MouseEventKind::Drag(MouseButton::Left) if app.number_held() => dirty |= app.number_drag_to(m.column),
                         MouseEventKind::Drag(MouseButton::Left) if app.reader_dragging() => dirty |= app.reader_drag_to(m.row),
-                        MouseEventKind::Up(MouseButton::Left) => dirty |= app.end_drag(),
+                        MouseEventKind::Up(MouseButton::Left) => {
+                            let held = app.number_held();
+                            dirty |= app.end_drag() | held;
+                            effects.extend(app.end_number_drag());
+                        }
                         MouseEventKind::Down(MouseButton::Left) => {
                             dirty = true;
                             pointer = Some((m.column, m.row));
                             match hits.spot(m.column, m.row) {
                                 Some(pp::app::Hover::Scrollbar) if app.reader.is_some() => app.reader_press(m.row),
+                                Some(pp::app::Hover::Number(i)) => app.press_number(i, m.column),
                                 spot => effects.extend(app.on_click(spot)),
                             }
                         }
@@ -351,6 +357,18 @@ fn event_loop(
                         pool.pending.fetch_sub(1, Ordering::SeqCst);
                     }
                 }
+                Effect::RunVariant { job, code } => match pp::variant::prepare(&job, &code, &pp::variant::root()) {
+                    Ok(copy) => {
+                        pool.pending.fetch_add(1, Ordering::SeqCst);
+                        if pool.run.send(copy).is_err() {
+                            pool.pending.fetch_sub(1, Ordering::SeqCst);
+                        }
+                    }
+                    Err(e) => {
+                        let problem = Some(format!("Kopie nicht möglich: {e}"));
+                        let _ = pool.done_tx.send((job, Outcome { problem, ..Outcome::default() }));
+                    }
+                },
                 Effect::Prebuild(job) => {
                     let _ = pool.prebuild.send(job);
                 }

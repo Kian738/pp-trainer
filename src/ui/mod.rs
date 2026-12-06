@@ -46,6 +46,8 @@ pub struct Hits {
     pub menu_rows: Vec<(Rect, Key)>,
     /// The clickable rows of the task text (see `Metrics::actions`): rectangle and index.
     pub actions: Vec<(Rect, usize)>,
+    /// The numbers of the code that can be dragged (see `Metrics::numbers`): rectangle and index.
+    pub numbers: Vec<(Rect, usize)>,
     /// The two columns where code and task meet (empty when they are stacked).
     pub divider: Rect,
     /// The automatic code width for this example, the detent the divider snaps to.
@@ -85,6 +87,9 @@ impl Hits {
         }
         if let Some((_, i)) = self.actions.iter().find(|(r, _)| inside(*r, x, y)) {
             return Some(Hover::Action(*i));
+        }
+        if let Some((_, i)) = self.numbers.iter().find(|(r, _)| inside(*r, x, y)) {
+            return Some(Hover::Number(*i));
         }
         if inside(self.scroll, x, y) {
             return Some(Hover::Scrollbar);
@@ -210,6 +215,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         let mut m = app.metrics.borrow_mut();
         m.actions.clear();
         m.action_rects.clear();
+        m.numbers.clear();
     }
     let (head, regions) = if app.phase == Phase::Done { done_line(app) } else { title_line(app) };
     f.render_widget(Paragraph::new(head), rows[1]);
@@ -232,6 +238,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         hits.code = split.code.unwrap_or_default();
         hits.panel = main[1];
         hits.actions = app.metrics.borrow().action_rects.iter().copied().enumerate().map(|(i, r)| (r, i)).collect();
+        hits.numbers = app.metrics.borrow().numbers.iter().enumerate().map(|(i, n)| (n.rect, i)).collect();
         if main[0].y == main[1].y {
             hits.divider = Rect { x: main[0].right().saturating_sub(1), width: 2, ..main[0] };
             hits.auto_code = auto;
@@ -253,6 +260,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         };
         hits.list = list::draw(f, ov, area, hover, &mut hits.rows);
         hits.code = Rect::default();
+        hits.numbers.clear();
         hits.output = Rect::default();
         hits.output_divider = Rect::default();
         hits.panel = Rect::default();

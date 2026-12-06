@@ -31,5 +31,6 @@ pub mod state;
 pub mod term;
 pub mod tips;
 pub mod ui;
+pub mod variant;
 pub mod watch;
 pub mod write_task;

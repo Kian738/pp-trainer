@@ -16,6 +16,13 @@ impl App {
         if self.reader.is_some() {
             return self.on_reader_key(key);
         }
+        // A dragged number goes back with Strg+Z and with every key but the ones that only look.
+        if self.variant.is_some() && (key == Key::Undo || !Self::keeps_variant(key)) {
+            self.drop_variant();
+            if key == Key::Undo {
+                return vec![];
+            }
+        }
         // Shift+Enter means Enter everywhere but in the reader's search.
         let key = if key == Key::ShiftEnter { Key::Enter } else { key };
         if self.menu {

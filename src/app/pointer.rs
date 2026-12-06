@@ -57,6 +57,11 @@ impl App {
             }
             Some(Hover::Key(k)) => self.on_key(k),
             Some(Hover::Scrollbar) => vec![],
+            Some(Hover::Number(i)) => {
+                let at = self.metrics.borrow().numbers.get(i).map(|n| n.rect.x);
+                self.press_number(i, at.unwrap_or(0));
+                vec![]
+            }
             Some(Hover::Divider) => {
                 self.dragging = true;
                 vec![]
