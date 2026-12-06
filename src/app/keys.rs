@@ -25,6 +25,8 @@ impl App {
             Key::Help => self.help = true,
             Key::List if !self.examples.is_empty() => self.open_list(),
             Key::Pull => return vec![Effect::Pull],
+            Key::Restart if self.restart_offered() => return self.restart(),
+            Key::Undo if self.restored.is_some() => return self.undo_restart(),
             Key::PageDown if !self.examples.is_empty() => {
                 if self.idx + 1 < self.examples.len() {
                     self.goto(self.idx + 1);

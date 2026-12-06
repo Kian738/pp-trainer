@@ -68,6 +68,13 @@ fn body(lines: &mut Vec<Line<'static>>, app: &App, r: &FileResult) {
     if !run.stderr.trim().is_empty() {
         lines.extend(run.stderr.lines().map(|l| Line::from(Span::styled(visible_controls(&strip_paths(l)), red()))));
     }
+    // Right under the output: the script printed the same. It is about the output, not the prediction.
+    if let Some(file) = app.file_name()
+        && let Some(c) = app.content.as_ref()
+        && expected(c, file).is_some_and(|want| normalized(want) == normalized(&run.stdout))
+    {
+        lines.push(Line::from(Span::styled("Ausgabe wie im Skript", dim())));
+    }
     if app.is_write() {
         write_verdict(lines, app.reference().as_deref(), &run.stdout);
     }
@@ -230,14 +237,12 @@ fn expected<'a>(c: &'a Content, file: &str) -> Option<&'a str> {
 /// left out when the content has nothing for it.
 fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdout: Option<&str>) {
     let Some(c) = c else { return };
-    if let (Some(want), Some(out)) = (expected(c, file), stdout) {
+    if let (Some(want), Some(out)) = (expected(c, file), stdout)
+        && normalized(want) != normalized(out)
+    {
         lines.push(Line::default());
-        if normalized(want) == normalized(out) {
-            lines.push(Line::from(Span::styled("stimmt mit dem Skript überein", dim())));
-        } else {
-            lines.push(Line::from(Span::styled("Im Skript:", dim())));
-            lines.extend(want.lines().map(|l| Line::from(visible_controls(l))));
-        }
+        lines.push(Line::from(Span::styled("Im Skript:", dim())));
+        lines.extend(want.lines().map(|l| Line::from(visible_controls(l))));
     }
     if !c.explain.trim().is_empty() {
         lines.push(Line::default());
@@ -269,7 +274,7 @@ mod tests {
         assert_eq!(text(&l), ["", "Skript", "Warum."], "blank expected counts as absent");
         let mut l = Vec::new();
         script(&mut l, Some(&content("a: 1  \n\n", "")), "p.c", Some("a: 1\n"));
-        assert_eq!(text(&l), ["", "stimmt mit dem Skript überein"]);
+        assert!(l.is_empty(), "a match is shown under the output, not here");
         let mut l = Vec::new();
         script(&mut l, Some(&content("a: 1", "")), "p.c", Some("a: 2\n"));
         assert_eq!(text(&l), ["", "Im Skript:", "a: 1"]);

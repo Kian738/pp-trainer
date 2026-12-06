@@ -49,8 +49,12 @@ pub enum Key {
     List,
     /// Ctrl+G: pull the new examples of the course repository.
     Pull,
-    /// Ctrl+E: open the file in the editor.
+    /// F4 (Ctrl+E outside VS Code): open the file in the editor.
     Open,
+    /// Ctrl+R: a write task back to the course version ("von vorn").
+    Restart,
+    /// Ctrl+Z: take back the last "von vorn".
+    Undo,
     /// F2: jump to the next figure of the task.
     Figure,
     /// Shift+F2: open the current figure in full size.
@@ -59,6 +63,15 @@ pub enum Key {
     Help,
     /// Esc or Ctrl+C.
     Quit,
+}
+
+/// What the pointer is on: a button (acts like its key), a row of the open list, or nothing of
+/// the trainer's while the F1 box or the list is open (a click there closes it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hover {
+    Key(Key),
+    Row(usize),
+    Outside,
 }
 
 /// Work for the shell around the app.
@@ -73,6 +86,10 @@ pub enum Effect {
     Open(PathBuf),
     /// `git pull --ff-only` in the course repository, in the background.
     Pull,
+    /// "Neu anfangen": the file goes back to the course version (the shell keeps a backup).
+    Restore { path: PathBuf, example: String },
+    /// Strg+Z: the backup goes back into the file.
+    Undo { file: PathBuf, backup: PathBuf },
     Quit,
 }
 
@@ -192,6 +209,18 @@ pub struct App {
     auto_edit: bool,
     /// The example list (Strg+L) while it is open.
     pub list: Option<crate::list::Overlay>,
+    /// "von vorn" is offered: the write task's file differs from the course version.
+    pub can_restore: bool,
+    /// The file was put back on this visit: its file and backup, until Strg+Z or the next example.
+    pub restored: Option<(PathBuf, PathBuf)>,
+    /// The restore check must run again (a visit, or a change of the file).
+    restore_check: bool,
+    /// What the pointer is on (see [`Hover`]).
+    pub hover: Option<Hover>,
+    /// The "wartet" dot is bright (every 600 ms; the shell sets it).
+    pub blink: bool,
+    /// No animation and no colour: the dot stays still (`NO_COLOR`, `TERM=dumb`, reduced motion).
+    pub still: bool,
     /// What the course repository says: new examples, a refused pull.
     pub repo: crate::course::Repo,
     src: Box<dyn Source>,
@@ -253,6 +282,12 @@ impl App {
             code_probe: None,
             auto_edit: false,
             list: None,
+            can_restore: false,
+            restored: None,
+            restore_check: false,
+            hover: None,
+            blink: true,
+            still: false,
             repo: crate::course::Repo::default(),
             src,
             content_src,
@@ -326,6 +361,9 @@ impl App {
         self.phase = Phase::Predict;
         self.load_code();
         self.load_content();
+        self.restored = None;
+        self.repo.done = None;
+        self.restore_check = true;
         self.state.current = Some(name);
         let _ = self.store.save(&self.state);
         self.touch();
@@ -423,6 +461,7 @@ impl App {
 
     fn select_file(&mut self, f: usize) {
         self.file = f;
+        self.restore_check = true;
         self.load_code();
         self.reset_scroll();
         self.queue_prebuild(self.idx, f);
@@ -446,6 +485,8 @@ impl App {
 
 mod keys;
 mod nav;
+mod pointer;
+mod restart;
 mod run;
 mod view;
 

@@ -85,6 +85,13 @@ impl Overlay {
         }
     }
 
+    /// The cursor goes to row `row` when that row is an example (a pointer over the list).
+    pub fn point(&mut self, row: usize) {
+        if matches!(self.rows.get(row), Some(Row::Item(_))) {
+            self.cursor = row;
+        }
+    }
+
     /// Moves to the next (`+1`) or previous (`-1`) example; stops at the ends.
     pub fn step(&mut self, delta: isize) {
         let found = if delta > 0 {

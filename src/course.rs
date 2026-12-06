@@ -58,7 +58,17 @@ pub struct SystemGit;
 impl Git for SystemGit {
     fn run(&self, dir: Option<&Path>, args: &[&str], timeout: Option<Duration>) -> Result<GitOut, GitErr> {
         let mut cmd = Command::new("git");
-        cmd.args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // `pull --autostash` makes a stash commit, which needs an identity. A friend's machine may have
+        // none; the stash is dropped again on apply, so the name only has to exist.
+        cmd.args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_AUTHOR_NAME", "pp")
+            .env("GIT_AUTHOR_EMAIL", "pp@localhost")
+            .env("GIT_COMMITTER_NAME", "pp")
+            .env("GIT_COMMITTER_EMAIL", "pp@localhost")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         if let Some(d) = dir {
             cmd.current_dir(d);
         }
@@ -185,15 +195,130 @@ pub fn news(git: &dyn Git, root: &Path) -> Option<u32> {
     parse_count(&count.stdout).filter(|&n| n > 0)
 }
 
-/// `git pull --ff-only`: never stashes, resets or merges. The German message on refusal.
+/// What a pull did, for the header message.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PullReport {
+    /// Upstream commits taken in.
+    pub commits: u32,
+    /// (file, copy) for each local version that was overlapped by upstream and moved to `copy`.
+    pub kept: Vec<(String, String)>,
+}
+
+impl PullReport {
+    pub fn message(&self) -> String {
+        if self.kept.is_empty() {
+            return format!("Neue Beispiele geholt ({})", self.commits);
+        }
+        format!("Neue Beispiele geholt · {}", self.kept_note())
+    }
+
+    /// Where his own versions went, e.g. `deine Fassung von a/p.c liegt in a/p.c.meins`.
+    pub fn kept_note(&self) -> String {
+        let files: Vec<&str> = self.kept.iter().map(|(f, _)| f.as_str()).collect();
+        let copies: Vec<&str> = self.kept.iter().map(|(_, m)| m.as_str()).collect();
+        format!("deine Fassung von {} liegt in {}", files.join(", "), copies.join(", "))
+    }
+}
+
+/// Fetch, then `git merge --ff-only --autostash @{u}` (a fast-forward only, never a merge commit),
+/// after moving his versions of files upstream changes or adds to `<file>.meins`. Never resets
+/// or pushes. His own commits are rebased onto the course when they touch other files, else refused.
 pub fn pull(git: &dyn Git, root: &Path) -> Result<(), String> {
-    match git.run(Some(root), &["pull", "--ff-only"], Some(PULL_TIMEOUT)) {
-        Ok(out) if out.ok => Ok(()),
+    pull_report(git, root).map(|_| ())
+}
+
+/// The same pull, reporting what it did. See [`pull`].
+pub fn pull_report(git: &dyn Git, root: &Path) -> Result<PullReport, String> {
+    // The checks below read `@{u}`, so they need a fresh fetch.
+    git_ok(git, root, &["fetch", "--quiet", "origin"], Some(FETCH_TIMEOUT))?;
+    let own = parse_count(&git_ok(git, root, &["rev-list", "--count", "@{u}..HEAD"], None)?);
+    let own_commits = own != Some(0);
+    if own_commits {
+        // His own commits (an older pp told him to commit). They are replayed on top of the new
+        // examples, but only when upstream did not touch the same files: then nothing can conflict.
+        let mine = split_z(&git_ok(git, root, &["diff", "--name-only", "--no-renames", "-z", "@{u}...HEAD"], None)?);
+        let theirs = split_z(&git_ok(git, root, &["diff", "--name-only", "--no-renames", "-z", "HEAD...@{u}"], None)?);
+        if let Some(file) = overlap(&mine, &theirs).first() {
+            return Err(format!("Holen nicht möglich: {file} ist bei dir committet und im Kurs geändert"));
+        }
+    }
+    let commits = parse_count(&git_ok(git, root, &["rev-list", "--count", "HEAD..@{u}"], None)?).unwrap_or(0);
+    let status = git_ok(git, root, &["status", "--porcelain=v1", "-z", "--untracked-files=no"], None)?;
+    // `--no-renames`: a file upstream renamed is listed under its old name too, so an edit to it counts.
+    let incoming = split_z(&git_ok(git, root, &["diff", "--name-only", "--no-renames", "-z", "HEAD...@{u}"], None)?);
+    let changed = changed_files(&status);
+    let mut kept = Vec::new();
+    for file in overlap(&changed, &incoming) {
+        if root.join(&file).is_file() {
+            let copy = meins_name(&file, |c| root.join(c).exists());
+            std::fs::copy(root.join(&file), root.join(&copy)).map_err(|e| format!("Holen nicht möglich: {e}"))?;
+            kept.push((file.clone(), copy));
+        }
+        git_ok(git, root, &["checkout", "HEAD", "--", file.as_str()], None)?;
+    }
+    // A file of his own (untracked or ignored) where upstream adds one would make git refuse: move it aside.
+    let others = split_z(&git_ok(git, root, &["ls-files", "-z", "--others"], None)?);
+    for file in overlap(&others, &incoming) {
+        let copy = meins_name(&file, |c| root.join(c).exists());
+        std::fs::rename(root.join(&file), root.join(&copy)).map_err(|e| format!("Holen nicht möglich: {e}"))?;
+        kept.push((file, copy));
+    }
+    // Merge exactly what was checked above (no second fetch that could bring unchecked commits).
+    let step: &[&str] = if own_commits { &["rebase", "--autostash", "@{u}"] } else { &["merge", "--ff-only", "--autostash", "@{u}"] };
+    if let Err(e) = git_ok(git, root, step, Some(PULL_TIMEOUT)) {
+        if own_commits {
+            let _ = git.run(Some(root), &["rebase", "--abort"], None);
+        }
+        let report = PullReport { commits: 0, kept: kept.clone() };
+        return Err(if kept.is_empty() { e } else { format!("{e} · {}", report.kept_note()) });
+    }
+    Ok(PullReport { commits, kept })
+}
+
+/// Runs one git command; any failure becomes the German "Holen nicht möglich" sentence.
+fn git_ok(git: &dyn Git, root: &Path, args: &[&str], timeout: Option<Duration>) -> Result<String, String> {
+    match git.run(Some(root), args, timeout) {
+        Ok(out) if out.ok => Ok(out.stdout),
         Ok(out) => Err(pull_refusal(&out.stderr)),
         Err(GitErr::Missing) => Err(GIT_MISSING.into()),
         Err(GitErr::Timeout) => Err("Holen nicht möglich: Zeitüberschreitung".into()),
         Err(GitErr::Io(e)) => Err(format!("Holen nicht möglich: {}", redact(&e))),
     }
+}
+
+/// Paths from a `-z` listing: NUL-terminated and never quoted.
+pub fn split_z(out: &str) -> Vec<String> {
+    out.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect()
+}
+
+/// Tracked files with local changes, from `git status --porcelain=v1 -z`. A rename or copy is
+/// followed by its old name as a second entry, which is skipped.
+pub fn changed_files(status: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut entries = status.split('\0').filter(|e| !e.is_empty());
+    while let Some(entry) = entries.next() {
+        let (Some(code), Some(path)) = (entry.get(..2), entry.get(3..)) else { continue };
+        if code.contains('R') || code.contains('C') {
+            entries.next();
+        }
+        out.push(path.to_string());
+    }
+    out
+}
+
+/// Files both changed locally and changed upstream: the only ones a pull would have to refuse.
+pub fn overlap(changed: &[String], incoming: &[String]) -> Vec<String> {
+    changed.iter().filter(|f| incoming.contains(f)).cloned().collect()
+}
+
+/// Where a local copy goes: `<file>.meins`, then `<file>.meins.2` and so on, so an older copy is
+/// never overwritten. `taken` tells whether a relative name already exists.
+pub fn meins_name(file: &str, taken: impl Fn(&str) -> bool) -> String {
+    let first = format!("{file}.meins");
+    if !taken(&first) {
+        return first;
+    }
+    (2..).map(|n| format!("{file}.meins.{n}")).find(|c| !taken(c)).expect("an unused number exists")
 }
 
 /// What the course header knows about the repository.
@@ -203,13 +328,15 @@ pub struct Repo {
     pub news: u32,
     /// The last pull that git refused, in German; cleared by the next good pull.
     pub message: Option<String>,
+    /// What the last good pull did, shown for the visit it happened in.
+    pub done: Option<String>,
 }
 
 /// Results from the background threads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepoMsg {
     News(Option<u32>),
-    Pulled(Result<(), String>),
+    Pulled(Result<PullReport, String>),
 }
 
 #[cfg(test)]
@@ -318,17 +445,77 @@ mod tests {
         assert_eq!(git.calls.borrow().len(), 1, "fetch never runs");
     }
 
+    fn refused(stderr: &str) -> Result<GitOut, GitErr> {
+        Ok(GitOut { ok: false, stdout: String::new(), stderr: stderr.into() })
+    }
+
     #[test]
-    fn pull_is_ff_only_and_reports_a_refusal() {
+    fn a_pull_refused_by_git_reports_the_file() {
         let git = Fake {
-            answers: vec![(
-                "pull",
-                Ok(GitOut { ok: false, stdout: String::new(), stderr: "error: Your local changes to the following files would be overwritten by merge:\n\ta.c\n".into() }),
-            )],
+            answers: vec![
+                ("fetch", ok("")),
+                ("rev-list --count @{u}..HEAD", ok("0\n")),
+                ("rev-list --count HEAD..@{u}", ok("1\n")),
+                ("status", ok("")),
+                ("diff", ok("")),
+                ("ls-files", ok("")),
+                ("merge", refused("error: Your local changes to the following files would be overwritten by merge:\n\ta.c\n")),
+            ],
             ..Fake::default()
         };
         assert_eq!(pull(&git, Path::new("/x")), Err("Holen nicht möglich: lokale Änderungen in a.c – erst in VS Code sichern/committen".into()));
-        assert_eq!(git.calls.borrow()[0], "pull --ff-only");
+        assert_eq!(git.calls.borrow().last().map(String::as_str), Some("merge --ff-only --autostash @{u}"));
+    }
+
+    #[test]
+    fn own_commits_refuse_before_anything_changes() {
+        let git = Fake {
+            answers: vec![
+                ("fetch", ok("")),
+                ("rev-list --count @{u}..HEAD", ok("2\n")),
+                ("diff --name-only --no-renames -z @{u}...HEAD", ok("a/p.c\0")),
+                ("diff --name-only --no-renames -z HEAD...@{u}", ok("a/p.c\0b/p.c\0")),
+            ],
+            ..Fake::default()
+        };
+        assert_eq!(
+            pull_report(&git, Path::new("/x")),
+            Err("Holen nicht möglich: a/p.c ist bei dir committet und im Kurs geändert".into())
+        );
+        assert_eq!(git.calls.borrow().len(), 4, "only reads: no status, no checkout, no rebase");
+    }
+
+    #[test]
+    fn changed_files_skip_the_old_name_of_a_rename() {
+        assert_eq!(changed_files(" M a.c\0M  b.c\0R  new.c\0old.c\0"), vec!["a.c", "b.c", "new.c"]);
+    }
+
+    #[test]
+    fn a_listing_is_split_without_quotes() {
+        assert_eq!(split_z("04.05a_x/p.c\0 weird name.c\0"), vec!["04.05a_x/p.c", " weird name.c"]);
+        assert!(split_z("").is_empty());
+    }
+
+    #[test]
+    fn only_files_changed_on_both_sides_overlap() {
+        let changed = vec!["a.c".to_string(), "b.c".to_string()];
+        let incoming = vec!["b.c".to_string(), "c.c".to_string()];
+        assert_eq!(overlap(&changed, &incoming), vec!["b.c"]);
+    }
+
+    #[test]
+    fn a_copy_never_overwrites_an_older_copy() {
+        assert_eq!(meins_name("p.c", |_| false), "p.c.meins");
+        assert_eq!(meins_name("p.c", |c| c == "p.c.meins"), "p.c.meins.2");
+        assert_eq!(meins_name("p.c", |c| c == "p.c.meins" || c == "p.c.meins.2"), "p.c.meins.3");
+    }
+
+    #[test]
+    fn the_message_names_the_copy_or_counts_the_examples() {
+        let plain = PullReport { commits: 3, kept: vec![] };
+        assert_eq!(plain.message(), "Neue Beispiele geholt (3)");
+        let kept = PullReport { commits: 1, kept: vec![("04.05a_x/p.c".into(), "04.05a_x/p.c.meins".into())] };
+        assert_eq!(kept.message(), "Neue Beispiele geholt · deine Fassung von 04.05a_x/p.c liegt in 04.05a_x/p.c.meins");
     }
 
     #[test]

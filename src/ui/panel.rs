@@ -2,7 +2,7 @@
 //! block with the mode and, for a prediction, the field. After the run: the result, scrolled
 //! from its top.
 
-use super::{ACCENT, bold, dim, relative, result, task};
+use super::{ACCENT, bold, dim, measure, relative, result, task};
 use crate::app::{App, Phase};
 use crate::figures::{Gallery, visible_band};
 use crate::schedule;
@@ -15,7 +15,20 @@ use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph};
 /// The colour of the write mode word (predictions use ACCENT).
 pub const WRITE: Color = Color::Magenta;
 
-const WRITE_HINT: &str = "Schreiben: ergänze den Code in VS Code – Speichern prüft.";
+/// The mode line of a write task: "In VS Code schreiben · ● wartet aufs Speichern". The dot
+/// pulses (bright and dim every 600 ms) unless the screen is still; while it runs: "● läuft …".
+fn write_line(app: &App) -> Line<'static> {
+    if app.phase == Phase::Running {
+        return Line::from(vec![Span::styled("● ", Style::default().fg(WRITE)), Span::styled("läuft …", dim())]);
+    }
+    let dot = if app.still || app.blink { Style::default().fg(WRITE) } else { dim().fg(WRITE) };
+    Line::from(vec![
+        Span::styled("In VS Code schreiben", bold().fg(WRITE)),
+        Span::styled(" · ", dim()),
+        Span::styled("●", dot),
+        Span::styled(" wartet aufs Speichern", dim()),
+    ])
+}
 
 fn block() -> Block<'static> {
     Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(dim()).padding(Padding::horizontal(1))
@@ -56,12 +69,14 @@ fn show_result(f: &mut Frame, app: &App, r: &crate::app::FileResult, file: &str,
 
 /// The fixed block at the bottom never moves; the task fills what is above it. A prediction
 /// has the field there; a write task has its one hint line.
-fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, inner: Rect) {
+fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
+    // The text is at most `MEASURE` columns wide and centred in the panel.
+    let inner = measure::text_area(panel);
     let width = inner.width as usize;
     let write = app.is_write();
     let mut fixed: Vec<Line> = Vec::new();
     if write {
-        fixed.extend(task::wrap(WRITE_HINT, width, bold().fg(WRITE)));
+        fixed.push(write_line(app));
     } else {
         fixed.push(Line::from(vec![Span::styled("Vorhersagen", bold().fg(ACCENT)), Span::styled(" · Was gibt es aus?", bold())]));
     }
@@ -77,7 +92,7 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, inner: Rect) {
             fixed.push(Line::from(Span::styled("Tippen oder nur denken.", dim())));
         }
     }
-    if app.phase == Phase::Running {
+    if app.phase == Phase::Running && !write {
         fixed.push(Line::default());
         fixed.push(Line::from(Span::styled("kompiliert und läuft …", dim())));
     }

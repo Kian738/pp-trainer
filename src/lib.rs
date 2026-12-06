@@ -18,6 +18,7 @@ pub mod keys;
 pub mod list;
 pub mod order;
 pub mod present;
+pub mod restore;
 pub mod schedule;
 pub mod session;
 pub mod start;

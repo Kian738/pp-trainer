@@ -3,6 +3,10 @@
 use crate::app::Key;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+/// What the screen calls the keys that VS Code's terminal would swallow as Ctrl+G / F1.
+pub const PULL_KEY: &str = "F9";
+pub const HELP_KEY: &str = "F8";
+
 pub fn map(ev: KeyEvent) -> Option<Key> {
     // Windows reports releases too.
     if ev.kind == KeyEventKind::Release {
@@ -22,6 +26,8 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
         KeyCode::Char('u') if ctrl => Key::ClearLine,
         KeyCode::Char('l') if ctrl => Key::List,
         KeyCode::Char('g') if ctrl => Key::Pull,
+        KeyCode::Char('r') if ctrl => Key::Restart,
+        KeyCode::Char('z') if ctrl => Key::Undo,
         // Ctrl+Backspace is Ctrl+H in some terminals; Ctrl+W as in shells.
         KeyCode::Char('w' | 'h') if ctrl => Key::DeleteWord,
         KeyCode::Char(_) if ctrl => return None,
@@ -47,7 +53,12 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
         KeyCode::PageDown => Key::PageDown,
         KeyCode::Tab => Key::Tab,
         KeyCode::BackTab => Key::BackTab,
-        KeyCode::F(1) => Key::Help,
+        // F1 and Ctrl+G are VS Code commands (command palette, recent directory): they never reach
+        // the shell there. F8 and F9 are not on its skip list; the old keys stay outside VS Code.
+        KeyCode::F(1 | 8) => Key::Help,
+        KeyCode::F(9) => Key::Pull,
+        // Ctrl+E is swallowed by VS Code's terminal (quick open); F4 reaches the program.
+        KeyCode::F(4) => Key::Open,
         KeyCode::F(2) if shift => Key::OpenFigure,
         KeyCode::F(2) => Key::Figure,
         // Some terminals send Shift+F2 as F14.
@@ -77,6 +88,24 @@ mod tests {
         assert_eq!(k(KeyCode::Char('l'), KeyModifiers::CONTROL), Some(Key::List));
         assert_eq!(k(KeyCode::Char('g'), KeyModifiers::CONTROL), Some(Key::Pull));
         assert_eq!(k(KeyCode::Char('u'), KeyModifiers::CONTROL), Some(Key::ClearLine), "Strg+U still clears");
+    }
+
+    #[test]
+    fn vscode_passes_these_keys_and_f4_opens_the_file() {
+        assert_eq!(k(KeyCode::Char('r'), KeyModifiers::CONTROL), Some(Key::Restart));
+        assert_eq!(k(KeyCode::Char('z'), KeyModifiers::CONTROL), Some(Key::Undo));
+        assert_eq!(k(KeyCode::F(4), KeyModifiers::NONE), Some(Key::Open));
+        assert_eq!(k(KeyCode::Char('e'), KeyModifiers::CONTROL), Some(Key::Open), "still works outside VS Code");
+    }
+
+    /// VS Code's terminal keeps F1 (command palette) and Ctrl+G (recent directory) for itself, so
+    /// the screen advertises F8 and F9; the old keys still work in other terminals.
+    #[test]
+    fn help_and_pull_have_keys_vscode_passes_on() {
+        assert_eq!(k(KeyCode::F(8), KeyModifiers::NONE), Some(Key::Help));
+        assert_eq!(k(KeyCode::F(9), KeyModifiers::NONE), Some(Key::Pull));
+        assert_eq!(k(KeyCode::F(1), KeyModifiers::NONE), Some(Key::Help));
+        assert_eq!((PULL_KEY, HELP_KEY), ("F9", "F8"));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use pp::figures::Gallery;
 use pp::session::FileMarker;
 use pp::state::{self, JsonStore, Store};
 use pp::term::Env;
-use pp::{cli, course, editor, keys, start, ui, watch};
+use pp::{cli, course, editor, keys, restore, start, ui, watch};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseButton, MouseEventKind};
 use ratatui::crossterm::{execute, terminal};
 use std::path::{Path, PathBuf};
@@ -61,6 +61,8 @@ fn run() -> Result<(), String> {
     .map_err(|e| format!("{}: {e}", root.display()))?;
     app.state.root = Some(root.clone());
     app.set_vscode(env.in_vscode());
+    let term_name = std::env::var("TERM").ok();
+    app.still = ui::still(std::env::var_os("NO_COLOR").is_some(), term_name.as_deref(), std::env::var_os("PP_REDUCED_MOTION").is_some());
 
     let build = exec::build_dir(&home);
     let mut pool = Pool::start(build);
@@ -115,7 +117,7 @@ impl RepoJobs {
     fn pull(&self) {
         let (tx, dir) = (self.tx.clone(), self.root.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(course::RepoMsg::Pulled(course::pull(&course::SystemGit, &dir)));
+            let _ = tx.send(course::RepoMsg::Pulled(course::pull_report(&course::SystemGit, &dir)));
         });
     }
 }
@@ -211,6 +213,8 @@ fn event_loop(
     let mut tip_offered = false;
     // The first example is shown before the loop starts (its VS Code open waits for the probe).
     let mut effects = app.take_effects();
+    let mut dirty = true;
+    let mut pointer: Option<(u16, u16)> = None;
     loop {
         app.today = chrono::Local::now().date_naive();
         app.code_probe = editor::has_code();
@@ -218,23 +222,53 @@ fn event_loop(
             tip_offered = true;
             app.offer_vscode_tip(env.in_vscode(), found);
         }
-        term.draw(|f| hits = ui::draw_with(f, app, gallery)).map_err(err)?;
+        // The dot of a write task pulses: a change of phase is a change of the screen.
+        let blink = ui::blink_on(unix_millis());
+        if app.pulses() && blink != app.blink {
+            app.blink = blink;
+            dirty = true;
+        }
+        if dirty {
+            term.draw(|f| hits = ui::draw_with(f, app, gallery)).map_err(err)?;
+            dirty = false;
+            // The screen changed under a resting pointer (resize, a box closed): what it is on now.
+            if let Some((x, y)) = pointer {
+                dirty = app.rehover(hits.spot(x, y));
+            }
+        }
 
         if event::poll(Duration::from_millis(100)).map_err(err)? {
             // Drain what is queued so fast typing does not cost a frame per key.
             loop {
-                let keys: Vec<_> = match event::read().map_err(err)? {
-                    Event::Key(k) => keys::map(k).into_iter().collect(),
+                match event::read().map_err(err)? {
+                    Event::Key(k) => {
+                        dirty = true;
+                        if let Some(key) = keys::map(k) {
+                            effects.extend(app.on_key(key));
+                        }
+                    }
+                    // A pointer that only moves redraws only when it is over something new.
                     Event::Mouse(m) => match m.kind {
-                        MouseEventKind::Down(MouseButton::Left) => hits.click(m.column, m.row).into_iter().collect(),
-                        MouseEventKind::ScrollUp => repeat(hits.wheel(m.column, m.row, true)),
-                        MouseEventKind::ScrollDown => repeat(hits.wheel(m.column, m.row, false)),
-                        _ => vec![],
+                        MouseEventKind::Moved => {
+                            pointer = Some((m.column, m.row));
+                            dirty |= app.on_hover(hits.spot(m.column, m.row));
+                        }
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            dirty = true;
+                            pointer = Some((m.column, m.row));
+                            effects.extend(app.on_click(hits.spot(m.column, m.row)));
+                        }
+                        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                            dirty = true;
+                            let up = m.kind == MouseEventKind::ScrollUp;
+                            for key in repeat(hits.wheel(m.column, m.row, up)) {
+                                effects.extend(app.on_key(key));
+                            }
+                        }
+                        _ => {}
                     },
-                    _ => vec![],
-                };
-                for key in keys {
-                    effects.extend(app.on_key(key));
+                    // Resizes and the like: draw again.
+                    _ => dirty = true,
                 }
                 if effects.contains(&Effect::Quit) || !event::poll(Duration::ZERO).map_err(err)? {
                     break;
@@ -246,12 +280,14 @@ fn event_loop(
         }
         while let Ok((job, out)) = pool.done.try_recv() {
             app.on_outcome(&job, out);
+            dirty = true;
         }
         while let Ok(ev) = fs_events.try_recv() {
             batch.push(ev);
             last_fs = Instant::now();
         }
         if !batch.is_empty() && last_fs.elapsed() >= SETTLE {
+            dirty = true;
             let (changes, structure) = watch::changes(root, &batch);
             batch.clear();
             if !changes.is_empty() || structure {
@@ -260,8 +296,17 @@ fn event_loop(
         }
         while let Ok(msg) = repo.rx.try_recv() {
             app.on_repo(msg);
+            dirty = true;
+        }
+        // "von vorn" offered? A quick local git read, once per visit or change of the file.
+        if let Some(path) = app.take_restore_check() {
+            app.set_can_restore(restore::can_restore(&course::SystemGit, root, &path));
+            dirty = true;
         }
         effects.extend(app.take_effects());
+        if !effects.is_empty() {
+            dirty = true;
+        }
         for fx in std::mem::take(&mut effects) {
             match fx {
                 Effect::Quit => return Ok(()),
@@ -274,9 +319,25 @@ fn event_loop(
                 Effect::Edit { path, line } => editor::open_file(root, &path, line),
                 Effect::Open(path) => editor::open_external(&path),
                 Effect::Pull => repo.pull(),
+                // Local file work: done here, the answer goes back to the app.
+                Effect::Restore { path, example } => {
+                    let res = restore::restore(&course::SystemGit, root, &path, &state::home(), &example, unix_now());
+                    app.on_restored(res, path);
+                }
+                Effect::Undo { file, backup } => app.on_undone(restore::undo(&backup, &file)),
             }
         }
     }
+}
+
+/// Seconds since 1970, for the backup names.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Milliseconds since 1970: the clock of the pulsing dot.
+fn unix_millis() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
 
 /// One wheel notch is a few lines.

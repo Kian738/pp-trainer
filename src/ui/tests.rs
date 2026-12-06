@@ -82,7 +82,7 @@ fn wants(s: &str, list: &[&str]) {
 fn predict_screen() {
     let a = app();
     let (s, hits) = render(&a, 120, 24);
-    wants(&s, &["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Vorhersagen", "Was gibt es aus?", "Tippen oder nur denken.", "Enter: ausführen", "F1 Hilfe", "char b = 0xff;", "Code · nur lesen · Strg+E öffnet in VS Code"]);
+    wants(&s, &["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Vorhersagen", "Was gibt es aus?", "Tippen oder nur denken.", "Enter: ausführen", "F8 Hilfe", "char b = 0xff;", "Code · nur lesen"]);
     assert!(hits.buttons.iter().any(|(_, k)| *k == Key::Enter));
 }
 
@@ -121,7 +121,7 @@ fn gap_examples_say_so() {
     let mut a = app();
     a.on_key(Key::PageDown);
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["Schreiben: ergänze den Code", "Enter: im Editor öffnen"]);
+    wants(&s, &["In VS Code schreiben", "Enter: im Editor öffnen"]);
     assert!(!s.contains("Enter: ausführen") && !s.contains("Was gibt es aus?"));
 }
 
@@ -157,7 +157,7 @@ fn small_terminals_do_not_panic() {
     for (w, h) in [(120, 30), (20, 6)] {
         let (s, _) = render(&a, w, h);
         if w == 120 {
-            wants(&s, &["Strg+E"]);
+            wants(&s, &["F4", "Esc oder Klick schließt"]);
         }
     }
 }
@@ -282,7 +282,7 @@ fn result_says_when_the_output_matches_the_script() {
     let mut a = with_content(script("Aufgabe."));
     answer(&mut a, "b: 255  \n\n", vec![]);
     let (s, _) = render(&a, 120, 30);
-    wants(&s, &["stimmt mit dem Skript überein", "Das char wird zu int erweitert."]);
+    wants(&s, &["Ausgabe wie im Skript", "Das char wird zu int erweitert."]);
     assert!(!s.contains("Im Skript:"), "{s}");
 }
 
@@ -348,7 +348,7 @@ fn hints_show_in_the_footer() {
     let mut a = app();
     a.on_key(Key::PageUp);
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["Anfang", "F1 Hilfe"]);
+    wants(&s, &["Anfang", "F8 Hilfe"]);
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn an_empty_main_shows_the_gap_hint_instead_of_a_bare_question() {
     let src = FakeSource::with(&[("04.07a_x", "p.c", "#include <stdio.h>\n\nint main(void)\n{\n    // hier schreiben\n}\n")]);
     let a = app_on(src, MemContent::default());
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["Schreiben: ergänze den Code", "Code · nur lesen"]);
+    wants(&s, &["In VS Code schreiben", "Code · nur lesen"]);
     assert!(!s.contains("Was gibt es aus?"), "a gap is written, not predicted");
 }
 
@@ -375,7 +375,7 @@ fn pi_app() -> App {
 fn a_write_task_opens_the_editor_and_checks_the_soll_output() {
     let mut a = pi_app();
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["Schreiben: ergänze den Code", "Enter: im Editor öffnen", "Geben Sie den Code an"]);
+    wants(&s, &["In VS Code schreiben", "Enter: im Editor öffnen", "Geben Sie den Code an"]);
     assert!(!s.contains("Was gibt es aus?"), "{s}");
     let fx = a.on_key(Key::Enter);
     assert!(fx.iter().any(|e| matches!(e, Effect::Edit { line: 6, .. })), "{fx:?}");

@@ -1,24 +1,27 @@
 //! Drawing. Named terminal colours only, so light and dark terminal themes both work.
 
 mod code;
+mod help;
+mod inline;
 mod list;
+mod measure;
 mod panel;
 mod result;
 pub mod start;
 mod task;
 mod wrap;
 
-use crate::app::{App, Key, Phase};
+use crate::app::{App, Hover, Key, Phase};
 use crate::editor;
 use crate::figures::Gallery;
-use crate::write_task;
 use crate::schedule::{self, Grade};
+use crate::write_task;
 use chrono::NaiveDate;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 
 /// Clickable areas of the last frame.
 #[derive(Debug, Clone, Default)]
@@ -29,6 +32,10 @@ pub struct Hits {
     pub panel: Rect,
     /// The example list's box while it is open (the wheel scrolls it, nothing else gets it).
     pub list: Rect,
+    /// The rows of the open list (row index in the overlay): hover moves the cursor, a click opens.
+    pub rows: Vec<(Rect, usize)>,
+    /// The F1 box while it is open: a click outside it closes it.
+    pub help: Rect,
 }
 
 fn inside(r: Rect, x: u16, y: u16) -> bool {
@@ -36,8 +43,19 @@ fn inside(r: Rect, x: u16, y: u16) -> bool {
 }
 
 impl Hits {
-    pub fn click(&self, x: u16, y: u16) -> Option<Key> {
-        self.buttons.iter().find(|(r, _)| inside(*r, x, y)).map(|h| h.1)
+    /// What the pointer at (x, y) is on. While the F1 box or the list is open only those count:
+    /// outside the box is `Outside` (a click closes it), inside it nothing but the rows.
+    pub fn spot(&self, x: u16, y: u16) -> Option<Hover> {
+        if self.help.width > 0 {
+            return (!inside(self.help, x, y)).then_some(Hover::Outside);
+        }
+        if self.list.width > 0 {
+            if let Some((_, row)) = self.rows.iter().find(|(r, _)| inside(*r, x, y)) {
+                return Some(Hover::Row(*row));
+            }
+            return (!inside(self.list, x, y)).then_some(Hover::Outside);
+        }
+        self.buttons.iter().find(|(r, _)| inside(*r, x, y)).map(|h| Hover::Key(h.1))
     }
 
     /// The key a wheel turn at this point stands for: the pane under the pointer scrolls.
@@ -68,10 +86,44 @@ pub(crate) const ACCENT: Color = Color::Cyan;
 /// Below this width the panel goes under the code.
 const WIDE: u16 = 100;
 
+/// Whether the "wartet" dot is bright in this 600 ms phase.
+pub fn blink_on(millis: u128) -> bool {
+    (millis / 600).is_multiple_of(2)
+}
+
+/// No animation and no colour: the dot stays still. `NO_COLOR` and `TERM=dumb` have no colour;
+/// `PP_REDUCED_MOTION` asks for less motion.
+pub fn still(no_color: bool, term: Option<&str>, reduced: bool) -> bool {
+    no_color || reduced || term == Some("dumb")
+}
+
+#[cfg(test)]
+mod tests_pulse {
+    use super::*;
+
+    #[test]
+    fn the_dot_alternates_every_600_ms() {
+        assert!(blink_on(0) && blink_on(599));
+        assert!(!blink_on(600) && !blink_on(1199));
+        assert!(blink_on(1200));
+    }
+
+    #[test]
+    fn no_colour_or_reduced_motion_keeps_the_dot_still() {
+        assert!(still(true, None, false));
+        assert!(still(false, Some("dumb"), false));
+        assert!(still(false, None, true));
+        assert!(!still(false, Some("xterm-256color"), false));
+    }
+}
+
 /// Without inline figures (tests, and terminals that cannot draw images).
 pub fn draw(f: &mut Frame, app: &App) -> Hits {
     draw_with(f, app, &mut Gallery::off())
 }
+
+/// A clickable piece of a header row: its first column, its width, its key.
+type Region = (u16, u16, Key);
 
 pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
     let area = f.area();
@@ -79,14 +131,13 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         .split(area);
     f.render_widget(Paragraph::new(progress_line(app, rows[0].width)), rows[0]);
     let mut hits = Hits::default();
+    let (head, regions) = if app.phase == Phase::Done { done_line(app) } else { title_line(app) };
+    f.render_widget(Paragraph::new(head), rows[1]);
+    hits.buttons.extend(regions.into_iter().map(|(x, w, k)| (Rect { x: rows[1].x + x, width: w, height: 1, ..rows[1] }, k)));
     if app.phase == Phase::Done {
-        f.render_widget(Paragraph::new(Line::from(spans_done(app))), rows[1]);
         panel::done(f, app, rows[2]);
     } else {
-        f.render_widget(Paragraph::new(title_line(app)), rows[1]);
-        let dir = if area.width >= WIDE { Direction::Horizontal } else { Direction::Vertical };
-        let split = [Constraint::Percentage(50), Constraint::Percentage(50)];
-        let main = Layout::default().direction(dir).constraints(split).split(rows[2]);
+        let main = columns(app, rows[2]);
         code::draw(f, app, main[0]);
         panel::draw(f, app, gallery, main[1]);
         hits.code = main[0];
@@ -94,14 +145,46 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
     }
     footer(f, app, rows[3], &mut hits);
     if let Some(ov) = &app.list {
-        hits.list = list::draw(f, ov, area);
+        hits.list = list::draw(f, ov, area, &mut hits.rows);
         hits.code = Rect::default();
         hits.panel = Rect::default();
     }
     if app.help {
-        help(f, area);
+        hits.help = help::draw(f, area);
     }
     hits
+}
+
+/// Code and task panel: side by side when the terminal is wide (the code takes what it needs,
+/// the task the rest), one above the other otherwise.
+fn columns(app: &App, area: Rect) -> std::rc::Rc<[Rect]> {
+    if area.width < WIDE {
+        return Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage(50), Constraint::Percentage(50)]).split(area);
+    }
+    let longest = app.code.lines().map(|l| l.replace('\t', "    ").chars().count()).max().unwrap_or(0);
+    let number_width = app.code.lines().count().max(1).to_string().len();
+    let (code, _) = measure::split(area.width, longest, number_width);
+    Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(code), Constraint::Min(0)]).split(area)
+}
+
+/// A header row from its pieces; the clickable ones report their columns and are underlined
+/// while the pointer is on them.
+fn header(app: &App, pieces: Vec<(Span<'static>, Option<Key>)>) -> (Line<'static>, Vec<Region>) {
+    let mut x = 0u16;
+    let mut regions = Vec::new();
+    let mut spans = Vec::new();
+    for (mut span, key) in pieces {
+        let w = span.width() as u16;
+        if let Some(k) = key {
+            regions.push((x, w, k));
+            if app.hover == Some(Hover::Key(k)) {
+                span.style = span.style.add_modifier(Modifier::UNDERLINED);
+            }
+        }
+        x += w;
+        spans.push(span);
+    }
+    (Line::from(spans), regions)
 }
 
 /// `Kap. 4 ━━━━━━──── 12/31   Kap. 5 ━━────── 5/29`, the current chapter in bold.
@@ -123,46 +206,50 @@ fn progress_line(app: &App, width: u16) -> Line<'static> {
     Line::from(spans)
 }
 
-fn title_line(app: &App) -> Line<'static> {
-    let Some(e) = app.current() else { return Line::default() };
-    let mut spans = vec![
-        Span::styled(format!(" {}", e.label), bold().fg(ACCENT)),
-        Span::styled(format!("  {}", e.topic), bold()),
+fn title_line(app: &App) -> (Line<'static>, Vec<Region>) {
+    let Some(e) = app.current() else { return (Line::default(), vec![]) };
+    let mut p: Vec<(Span<'static>, Option<Key>)> = vec![
+        (Span::styled(format!(" {}", e.label), bold().fg(ACCENT)), None),
+        (Span::styled(format!("  {}", e.topic), bold()), None),
     ];
     if let Some(s) = status(app) {
-        spans.push(Span::styled(format!("   {s}"), dim()));
+        p.push((Span::styled(format!("   {s}"), dim()), None));
     }
     if !app.pending_new.is_empty() {
-        spans.push(Span::styled(format!("   +{} neu", app.pending_new.len()), dim()));
+        p.push((Span::styled(format!("   +{} neu", app.pending_new.len()), dim()), None));
     }
     if let Some(n) = &app.notice {
-        spans.push(Span::styled(format!("   {n}"), Style::default().fg(Color::Green)));
+        p.push((Span::styled(format!("   {n}"), Style::default().fg(Color::Green)), None));
     }
-    spans.extend(repo_spans(app));
+    p.extend(repo_spans(app));
     if let (Some(path), Some(_)) = (app.current_path(), app.file_name()) {
         let line = if app.is_write() { write_task::edit_line(&app.code) } else { 1 };
         let cwd = std::env::current_dir().ok();
-        spans.push(Span::styled(format!("   {}", editor::location(&path, cwd.as_deref(), line)), dim()));
+        p.push((Span::raw("   "), None));
+        p.push((Span::styled(editor::location(&path, cwd.as_deref(), line), dim()), Some(Key::Open)));
     }
-    Line::from(spans)
+    header(app, p)
 }
 
-/// Quiet while nothing is wrong: "neue Beispiele" until Strg+G pulls them; a refused pull in yellow.
-fn repo_spans(app: &App) -> Vec<Span<'static>> {
+/// Quiet while nothing is wrong: "neue Beispiele" until Strg+G pulls them (a click pulls too);
+/// a refused pull in yellow.
+fn repo_spans(app: &App) -> Vec<(Span<'static>, Option<Key>)> {
     if let Some(m) = &app.repo.message {
-        vec![Span::styled(format!("   {m}"), Style::default().fg(Color::Yellow))]
+        vec![(Span::styled(format!("   {m}"), Style::default().fg(Color::Yellow)), None)]
+    } else if let Some(done) = &app.repo.done {
+        vec![(Span::styled(format!("   {done}"), Style::default().fg(Color::Green)), None)]
     } else if app.repo.news > 0 {
-        vec![Span::styled("   Kursrepo: neue Beispiele · Strg+G holt".to_string(), dim())]
+        vec![(Span::styled(format!("   Kursrepo: neue Beispiele · {} holt", crate::keys::PULL_KEY), dim()), Some(Key::Pull))]
     } else {
         vec![]
     }
 }
 
 /// The second header line when no example is on screen.
-fn spans_done(app: &App) -> Vec<Span<'static>> {
-    let mut spans = vec![Span::styled(" pp", bold())];
-    spans.extend(repo_spans(app));
-    spans
+fn done_line(app: &App) -> (Line<'static>, Vec<Region>) {
+    let mut p = vec![(Span::styled(" pp", bold()), None)];
+    p.extend(repo_spans(app));
+    header(app, p)
 }
 
 /// "neu", "Wiederholung", "kommt in 3 Tagen wieder", "gewusst".
@@ -193,6 +280,13 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     let key = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
     let mut x = area.x + 1;
     let mut put = |f: &mut Frame, spans: Vec<Span<'static>>, k: Option<Key>, hits: &mut Hits| {
+        // A button under the pointer is drawn reversed, so it reads as something to press.
+        let hovered = k.is_some_and(|k| app.hover == Some(Hover::Key(k)));
+        let spans: Vec<Span<'static>> = if hovered {
+            spans.into_iter().map(|s| Span::styled(s.content, s.style.add_modifier(Modifier::REVERSED))).collect()
+        } else {
+            spans
+        };
         let line = Line::from(spans);
         let w = line.width() as u16;
         let r = Rect { x, y: area.y, width: w.min(area.right().saturating_sub(x)), height: 1 };
@@ -203,6 +297,7 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         x += w + 3;
     };
     let enter = |text: String| vec![Span::styled("Enter", key), Span::raw(format!(": {text}"))];
+    let open = || vec![Span::styled("F4", key), Span::raw(": im Editor öffnen")];
     match app.phase {
         Phase::Predict if app.enter_edits() => put(f, enter("im Editor öffnen".into()), Some(Key::Enter), hits),
         Phase::Predict => put(f, enter("ausführen".into()), Some(Key::Enter), hits),
@@ -229,6 +324,18 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         }
         Phase::Done => put(f, vec![Span::styled("Esc", key), Span::raw("  beenden")], Some(Key::Quit), hits),
     }
+    if matches!(app.phase, Phase::Predict | Phase::Result) {
+        if !app.is_write() {
+            put(f, open(), Some(Key::Open), hits);
+        }
+        if app.restart_offered() {
+            put(f, vec![Span::styled("Strg+R", key), Span::raw(" von vorn")], Some(Key::Restart), hits);
+        }
+    }
+    // After "von vorn": the way back, for this visit.
+    if app.restored.is_some() {
+        put(f, vec![Span::styled("zurückgesetzt · ", dim()), Span::styled("Strg+Z", key), Span::styled(" holt zurück", dim())], Some(Key::Undo), hits);
+    }
     // The list key is shown when the footer has room for it beside the F1 hint.
     if area.width >= 90 && app.list.is_none() {
         put(f, vec![Span::styled("Strg+L", key), Span::raw(" Liste")], Some(Key::List), hits);
@@ -236,57 +343,25 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     if let Some(h) = &app.hint {
         put(f, vec![Span::styled(h.clone(), dim())], None, hits);
     }
-    let hint = Line::from(Span::styled("F1 Hilfe ", dim())).right_aligned();
+    let hint = Line::from(Span::styled(format!("{} Hilfe ", crate::keys::HELP_KEY), dim())).right_aligned();
     let hint_area = Rect { x: area.right().saturating_sub(10), width: 10.min(area.width), ..area };
     // The right-hand "F1 Hilfe" wins over a hint that would run into it.
     f.render_widget(Clear, hint_area);
-    f.render_widget(Paragraph::new(hint), hint_area);
+    let hint_style = if app.hover == Some(Hover::Key(Key::Help)) { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default() };
+    f.render_widget(Paragraph::new(hint).style(hint_style), hint_area);
+    // The hint covers the right end of the footer: earlier buttons must not claim those cells.
+    hits.buttons.retain_mut(|(r, _)| {
+        if r.right() > hint_area.x {
+            r.width = hint_area.x.saturating_sub(r.x);
+        }
+        r.width > 0
+    });
     hits.buttons.push((hint_area, Key::Help));
-}
-
-const HELP: &[(&str, &str)] = &[
-    ("Vorhersagen", "denken oder tippen, dann Enter"),
-    ("Schreiben", "in VS Code schreiben, dann speichern"),
-    ("Enter", "ausführen · im Editor öffnen · Vorschlag"),
-    ("← / n", "nochmal (kommt nach 3, 10, 30 Tagen)"),
-    ("→ / g", "gewusst"),
-    ("Tab", "nächste Datei im Ordner"),
-    ("Bild↑ Bild↓", "voriges / nächstes Beispiel"),
-    ("↑ ↓  Mausrad", "rechte Spalte scrollen"),
-    ("Umschalt+↑ ↓", "rechte Spalte seitenweise"),
-    ("Alt+↑ ↓", "Code scrollen (Mausrad über dem Code)"),
-    ("Strg+E", "Datei in VS Code öffnen"),
-    ("F2", "nächste Abbildung · danach öffnen"),
-    ("Umschalt+F2", "Abbildung in voller Größe öffnen"),
-    ("Strg+← →", "Wort springen (auch Alt+B / F)"),
-    ("Strg+Rücktaste", "Wort löschen"),
-    ("Strg+U", "Vorhersage leeren"),
-    ("Strg+L", "alle Beispiele · Enter öffnet"),
-    ("Strg+G", "neue Beispiele aus dem Kursrepo holen"),
-    ("Speichern", "in VS Code: läuft sofort neu"),
-    ("Esc", "beenden (alles ist gespeichert)"),
-];
-
-fn help(f: &mut Frame, area: Rect) {
-    let w = 62.min(area.width);
-    let h = (HELP.len() as u16 + 2).min(area.height);
-    let r = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
-    let lines: Vec<Line> = HELP
-        .iter()
-        .map(|(k, v)| {
-            Line::from(vec![Span::styled(format!(" {k:<16}"), bold().fg(ACCENT)), Span::raw(v.to_string())])
-        })
-        .collect();
-    f.render_widget(Clear, r);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(Span::styled(" Tasten ", bold()))
-        .title_bottom(Line::from(Span::styled(" beliebige Taste schließt ", dim())).right_aligned());
-    f.render_widget(Paragraph::new(lines).block(block), r);
 }
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_list;
+#[cfg(test)]
+mod tests_mouse;

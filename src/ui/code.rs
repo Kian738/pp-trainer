@@ -11,7 +11,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-fn tok_style(t: Tok) -> Style {
+pub(super) fn tok_style(t: Tok) -> Style {
     match t {
         Tok::Plain => Style::default(),
         Tok::Keyword => Style::default().fg(Color::Magenta),
@@ -72,7 +72,7 @@ fn file_tabs(app: &App) -> Line<'static> {
     let Some(e) = app.current() else { return Line::default() };
     let mut spans = vec![
         Span::raw(" "),
-        Span::styled("Code · nur lesen · Strg+E öffnet in VS Code", bold()),
+        Span::styled("Code · nur lesen", bold()),
         Span::raw("   "),
     ];
     for (i, f) in e.files.iter().enumerate() {

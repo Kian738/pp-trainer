@@ -96,6 +96,9 @@ fn ctrl_g_asks_for_a_pull_and_results_arrive_in_the_header_state() {
     r.app.on_repo(RepoMsg::Pulled(Err("Holen nicht möglich: x".into())));
     assert_eq!(r.app.repo.message.as_deref(), Some("Holen nicht möglich: x"));
     assert_eq!(r.app.repo.news, 2, "a refused pull keeps the count");
-    r.app.on_repo(RepoMsg::Pulled(Ok(())));
-    assert_eq!(r.app.repo, Repo::default());
+    r.app.on_repo(RepoMsg::Pulled(Ok(crate::course::PullReport { commits: 3, kept: vec![] })));
+    assert!(r.app.repo.done.is_some(), "the visit says what was pulled");
+    assert_eq!((r.app.repo.news, r.app.repo.message.clone()), (0, None), "the news notice is gone");
+    r.app.goto(0);
+    assert_eq!(r.app.repo, Repo::default(), "the next visit is quiet again");
 }

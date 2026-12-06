@@ -23,8 +23,9 @@ pub fn rect(area: Rect) -> Rect {
     }
 }
 
-/// Draws the list and returns its box (the wheel scrolls it).
-pub fn draw(f: &mut Frame, ov: &Overlay, area: Rect) -> Rect {
+/// Draws the list and returns its box (the wheel scrolls it). `rows` gets the screen rectangle
+/// and the row index of every example row on screen (for hover and click).
+pub fn draw(f: &mut Frame, ov: &Overlay, area: Rect, rows: &mut Vec<(Rect, usize)>) -> Rect {
     let r = rect(area);
     f.render_widget(Clear, r);
     let block = Block::default()
@@ -37,14 +38,13 @@ pub fn draw(f: &mut Frame, ov: &Overlay, area: Rect) -> Rect {
     let view = inner.height as usize;
     let top = ov.scroll_to_cursor(view);
     let width = inner.width as usize;
-    let lines: Vec<Line> = ov
-        .rows
-        .iter()
-        .enumerate()
-        .skip(top)
-        .take(view)
-        .map(|(i, row)| row_line(row, i == ov.cursor, width))
-        .collect();
+    let visible = ov.rows.iter().enumerate().skip(top).take(view);
+    for (i, row) in visible.clone() {
+        if matches!(row, Row::Item(_)) {
+            rows.push((Rect { x: inner.x, y: inner.y + (i - top) as u16, width: inner.width, height: 1 }, i));
+        }
+    }
+    let lines: Vec<Line> = visible.map(|(i, row)| row_line(row, i == ov.cursor, width)).collect();
     f.render_widget(Paragraph::new(lines), inner);
     r
 }

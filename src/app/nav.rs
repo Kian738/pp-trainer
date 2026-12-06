@@ -18,10 +18,12 @@ impl App {
         use crate::course::RepoMsg;
         match msg {
             RepoMsg::News(n) => self.repo.news = n.unwrap_or(0),
-            RepoMsg::Pulled(Ok(())) => {
+            RepoMsg::Pulled(Ok(report)) => {
                 self.repo.news = 0;
                 self.repo.message = None;
                 self.rescan();
+                // After the rescan: a jump to another example would clear it again.
+                self.repo.done = Some(report.message());
             }
             RepoMsg::Pulled(Err(m)) => self.repo.message = Some(m),
         }
@@ -53,6 +55,7 @@ impl App {
             return vec![];
         };
         self.file = f;
+        self.restore_check = true;
         self.load_code();
         self.load_content();
         self.run(true)
