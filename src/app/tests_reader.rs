@@ -393,3 +393,32 @@ Danach
     assert_eq!(t.iter().position(|l| l == "Danach"), Some(cap + 2), "caption only: {t:?}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn closing_and_opening_the_script_comes_back_where_he_was_and_keeps_how_far_he_read() {
+    // a user: after leaving the script he never finds where he was.
+    let mut a = opened();
+    let start = top(&a);
+    for _ in 0..12 {
+        a.on_key(Key::Down);
+    }
+    shot(&a, 110, 32);
+    let there = (top(&a), here(&a));
+    assert!(there.0 > start);
+    a.on_key(Key::Menu);
+    assert!(a.reader.is_none() && a.state.script_at.is_some() && a.state.script_read.is_some());
+    a.on_key(Key::Menu);
+    a.on_key(Key::Char('s'));
+    shot(&a, 110, 32);
+    // The same paragraph, from its first line (a blank row above it is skipped).
+    assert_eq!(here(&a), there.1);
+    assert!(top(&a).abs_diff(there.0) <= 1, "{} vs {}", top(&a), there.0);
+    // Scrolling up again does not take back how far he read.
+    let read = a.state.script_read;
+    for _ in 0..12 {
+        a.on_key(Key::Up);
+    }
+    shot(&a, 110, 32);
+    a.on_key(Key::Menu);
+    assert!(a.state.script_read >= read, "{:?} < {read:?}", a.state.script_read);
+}

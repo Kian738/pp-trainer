@@ -1,5 +1,6 @@
 //! Figures are black ink on white paper. On a terminal with another background the paper is
-//! replaced by that background, so the figure sits on the screen instead of in a white box.
+//! replaced by that background and made transparent, so the figure sits on the screen (also
+//! a translucent one) instead of in a box.
 //! Pure pixel maths; the geometry never changes.
 
 use image::RgbaImage;
@@ -33,15 +34,25 @@ fn map(px: [u8; 3], bg: [u8; 3], light: bool) -> [u8; 3] {
     out
 }
 
+/// Ink below which a pixel counts as paper (scan and anti-aliasing noise on white).
+const PAPER: u32 = 4;
+/// Ink at which a pixel is fully opaque; lighter pixels fade out (the anti-aliased edge).
+const FADE: u32 = 48;
+
 /// Puts the figure onto the terminal background `bg`. Transparent pixels count as white paper
-/// first. The result is fully opaque.
+/// first. The paper itself becomes transparent, so a translucent terminal shows through it;
+/// ink is opaque and drawn as it looks on `bg` (the edges fade in, so a terminal with alpha
+/// blends them and Sixel's on/off transparency keeps the darker half).
 pub fn onto_background(img: &mut RgbaImage, bg: [u8; 3]) {
     let light = is_light(bg);
     for p in img.pixels_mut() {
         let a = u32::from(p.0[3]);
         let paper = |c: u8| ((u32::from(c) * a + 255 * (255 - a)) / 255) as u8;
-        let rgb = map([paper(p.0[0]), paper(p.0[1]), paper(p.0[2])], bg, light);
-        p.0 = [rgb[0], rgb[1], rgb[2], 255];
+        let px = [paper(p.0[0]), paper(p.0[1]), paper(p.0[2])];
+        let ink = 255 - u32::from(*px.iter().min().unwrap_or(&255));
+        let alpha = if ink <= PAPER { 0 } else { (ink * 255 / FADE).min(255) as u8 };
+        let rgb = map(px, bg, light);
+        p.0 = [rgb[0], rgb[1], rgb[2], alpha];
     }
 }
 
@@ -61,8 +72,11 @@ mod tests {
 
     #[test]
     fn white_paper_becomes_the_background() {
-        assert_eq!(one([255, 255, 255, 255], LIGHT), [250, 244, 230, 255]);
-        assert_eq!(one([255, 255, 255, 255], DARK), [30, 32, 40, 255]);
+        // The paper is transparent (a translucent terminal shows through); its colour is the
+        // background's, so a protocol that ignores alpha still draws it right.
+        assert_eq!(one([255, 255, 255, 255], LIGHT), [250, 244, 230, 0]);
+        assert_eq!(one([255, 255, 255, 255], DARK), [30, 32, 40, 0]);
+        assert_eq!(one([0, 0, 0, 0], DARK), [30, 32, 40, 0], "transparent counts as paper");
     }
 
     #[test]
@@ -84,11 +98,20 @@ mod tests {
     #[test]
     fn transparency_is_paper() {
         assert_eq!(one([0, 0, 0, 0], LIGHT), one([255, 255, 255, 255], LIGHT));
-        assert_eq!(one([10, 200, 10, 0], DARK), [30, 32, 40, 255]);
+        assert_eq!(one([10, 200, 10, 0], DARK), [30, 32, 40, 0]);
     }
 
     #[test]
-    fn size_and_opacity_are_kept() {
+    fn light_edges_fade_in_and_ink_is_opaque() {
+        let a = |v: u8| one([v, v, v, 255], DARK)[3];
+        assert_eq!(a(253), 0, "paper noise");
+        assert!(a(235) > 0 && a(235) < 128, "a faint edge is mostly see-through");
+        assert_eq!(a(180), 255);
+        assert_eq!(one([200, 225, 255, 255], LIGHT)[3], 255, "a light fill (a coloured box) stays");
+    }
+
+    #[test]
+    fn size_is_kept_and_grey_ink_is_opaque() {
         let mut img = RgbaImage::from_pixel(3, 2, Rgba([120, 120, 120, 128]));
         onto_background(&mut img, DARK);
         assert_eq!(img.dimensions(), (3, 2));

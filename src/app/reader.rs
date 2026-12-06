@@ -58,13 +58,17 @@ impl App {
         }
         self.reader = Some(Reader::new(0));
         let Some((doc, texts)) = self.reader_view() else { return };
-        let line = line.or(self.content.as_ref().and_then(|c| c.line));
+        // A link names its line; otherwise he comes back where he left the script.
+        let line = line.or(self.state.script_at).or(self.content.as_ref().and_then(|c| c.line));
+        let block_of = |l: usize| self.script.as_ref().and_then(|s| s.items.iter().rposition(|i| i.line <= l));
         let row = match line {
-            Some(l) => self.script.as_ref().and_then(|s| s.items.iter().rposition(|i| i.line <= l)).and_then(|b| (0..doc.rows.len()).find(|&k| doc.rows[k].block >= b && !texts[k].trim().is_empty())),
+            Some(l) => block_of(l).and_then(|b| (0..doc.rows.len()).find(|&k| doc.rows[k].block >= b && !texts[k].trim().is_empty())),
             None => self.section_row(&doc),
         };
+        let seen = self.state.script_read.and_then(block_of).unwrap_or(0);
         if let Some(r) = &self.reader {
             r.top.set(row.unwrap_or(0).min(rd::max_top(doc.rows.len(), r.view.get())));
+            r.seen.set(seen);
         }
         self.hover = None;
     }
@@ -76,8 +80,23 @@ impl App {
     }
 
     pub(super) fn close_reader(&mut self) {
+        self.remember_reader();
         self.reader = None;
         self.hover = None;
+    }
+
+    /// Keeps where he is and how far he read in the script, for the next time it opens.
+    pub(super) fn remember_reader(&mut self) {
+        let (Some(r), Some(script)) = (self.reader.as_ref(), self.script.as_ref()) else { return };
+        let Some((doc, _)) = self.reader_view() else { return };
+        let line_of = |b: usize| script.items.get(b).map(|i| i.line);
+        let at = doc.rows.get(r.top.get()).and_then(|row| line_of(row.block));
+        let read = line_of(r.seen.get()).into_iter().chain(self.state.script_read).max();
+        if (at, read) != (self.state.script_at, self.state.script_read) {
+            self.state.script_at = at;
+            self.state.script_read = read;
+            let _ = self.store.save(&self.state);
+        }
     }
 
     // ---- geometry -------------------------------------------------------------------------

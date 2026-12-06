@@ -33,6 +33,10 @@ pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
     let max = rd::max_top(total, view);
     r.top.set(r.top.get().min(max));
     let top = r.top.get();
+    if let Some(row) = doc.rows.get((top + view).min(total).saturating_sub(1)) {
+        r.seen.set(r.seen.get().max(row.block));
+    }
+    let seen_row = doc.rows.iter().rposition(|row| row.block <= r.seen.get()).map_or(0, |k| k + 1);
     let x0 = area.x + (area.width.saturating_sub(1).saturating_sub(tw as u16)) / 2;
 
     // Header: the section under the top row.
@@ -77,7 +81,7 @@ pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         }
     }
 
-    scrollbar(f, app, Rect { x: area.right().saturating_sub(1), y: area.y + 1, width: 1, height: view as u16 }, (top, total, view), &mut hits);
+    scrollbar(f, app, Rect { x: area.right().saturating_sub(1), y: area.y + 1, width: 1, height: view as u16 }, (top, total, view), seen_row, &mut hits);
     footer(f, app, Rect { y: area.bottom().saturating_sub(1), height: 1, ..area }, rd::percent(top, max), &matches, cur, &mut hits);
     if r.sections.is_some() {
         sections::draw(f, app, area, &mut hits);
@@ -142,13 +146,22 @@ fn mark(line: &Line<'static>, marks: &[(usize, usize, bool)]) -> Line<'static> {
     Line::from(out)
 }
 
-fn scrollbar(f: &mut Frame, app: &App, track: Rect, (top, total, view): (usize, usize, usize), hits: &mut Hits) {
+/// The track is coloured as far as he has read (`seen` rows), the thumb shows where he is.
+fn scrollbar(f: &mut Frame, app: &App, track: Rect, (top, total, view): (usize, usize, usize), seen: usize, hits: &mut Hits) {
     let (start, len) = rd::thumb(top, total, view, track.height as usize);
     let held = app.reader_dragging() || app.hover == Some(Hover::Scrollbar);
     let thumb = if held { Style::default().fg(ACCENT) } else { Style::default() };
-    for i in 0..track.height as usize {
+    let h = track.height as usize;
+    let read = if total == 0 { 0 } else { (seen * h).div_ceil(total).min(h) };
+    for i in 0..h {
         let on = i >= start && i < start + len;
-        let (glyph, style) = if on { ("┃", thumb) } else { ("│", dim()) };
+        let (glyph, style) = if on {
+            ("┃", thumb)
+        } else if i < read {
+            ("│", Style::default().fg(ACCENT).add_modifier(Modifier::DIM))
+        } else {
+            ("│", dim())
+        };
         f.buffer_mut().set_string(track.x, track.y + i as u16, glyph, style);
     }
     hits.scroll = track;

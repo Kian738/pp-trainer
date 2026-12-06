@@ -37,6 +37,8 @@ pub struct Reader {
     pub sections: Option<Sections>,
     /// The scrollbar thumb is held: cells between the pointer and the thumb's first cell.
     pub drag: Option<usize>,
+    /// The furthest block (index into the script's items) that was on screen.
+    pub seen: Cell<usize>,
 }
 
 impl Reader {
@@ -50,6 +52,7 @@ impl Reader {
             search: None,
             sections: None,
             drag: None,
+            seen: Cell::new(0),
         }
     }
 }

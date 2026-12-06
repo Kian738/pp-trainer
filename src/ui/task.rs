@@ -40,6 +40,8 @@ pub struct Slot {
     pub cols: u16,
     pub rows: u16,
     pub path: PathBuf,
+    /// Columns left of the figure (the Tipp's gutter).
+    pub indent: u16,
 }
 
 pub struct Task {
@@ -111,28 +113,38 @@ pub fn build(app: &App, width: usize, panel_h: usize) -> Task {
     let dir = app.figure_dir();
     let mut sizer = |file: &str| dir.as_ref().and_then(|d| app.figure_size(&d.join(file), max));
     let doc = blocks::render_figs(&markup::parse(&c.task), width, Mode::Task, &markup::label_of, c.page, Some(&mut sizer));
-    place_figs(&mut t, &doc.figs, dir.as_deref());
+    place_figs(&mut t, &doc.figs, dir.as_deref(), 0);
+    // The rows above the text are on the page the text starts on (a text that begins with an
+    // earlier `@page` must not show the example's page first and then step back).
+    let first_page = doc.rows.iter().map(|r| r.page).find(|&p| p > 0).unwrap_or(c.page);
+    for m in &mut t.meta {
+        m.page = first_page;
+    }
     for r in doc.rows {
         t.meta.push(Meta { page: r.page, head: r.head.map(|h| doc.heads[h].text()), action: r.action });
         t.lines.push(r.line);
     }
     t.header = c.page > 0 || !c.section.trim().is_empty() || !doc.heads.is_empty() || t.meta.iter().any(|m| m.page > 0);
     // The Tipp: the stages he asked for below the text, then the row that asks for the next.
+    // Its rows hang off an accent gutter, so the task text and the Tipp never blur together.
+    let tw = width.saturating_sub(GUTTER.len()).max(1);
+    let tmax = ((tw.min(u16::MAX as usize)) as u16, max.1);
+    let mut tip_sizer = |file: &str| dir.as_ref().and_then(|d| app.figure_size(&d.join(file), tmax));
     for stage in app.tips_revealed() {
         t.tip_starts.push(t.lines.len() + 1);
         t.lines.push(Line::default());
-        t.lines.push(Line::from(Span::styled(stage.title(), bold())));
+        t.lines.push(gutter(Line::from(Span::styled(stage.title(), bold()))));
         t.meta.resize(t.lines.len(), Meta { page: c.page, ..Meta::default() });
         let rows = match &stage {
-            Stage::Output(text) => text.lines().flat_map(|l| wrap::wrap_line(Line::from(l.to_string()), width)).map(|line| (line, None)).collect::<Vec<_>>(),
+            Stage::Output(text) => text.lines().flat_map(|l| wrap::wrap_line(Line::from(l.to_string()), tw)).map(|line| (line, None)).collect::<Vec<_>>(),
             Stage::Script(text) => {
-                let doc = blocks::render_figs(&markup::parse(text), width, Mode::Task, &markup::label_of, 0, Some(&mut sizer));
-                place_figs(&mut t, &doc.figs, dir.as_deref());
+                let doc = blocks::render_figs(&markup::parse(text), tw, Mode::Task, &markup::label_of, 0, Some(&mut tip_sizer));
+                place_figs(&mut t, &doc.figs, dir.as_deref(), GUTTER.len() as u16);
                 doc.rows.into_iter().map(|r| (r.line, r.action)).collect()
             }
         };
         for (line, action) in rows {
-            t.lines.push(line);
+            t.lines.push(gutter(line));
             t.meta.push(Meta { page: c.page, head: None, action });
         }
     }
@@ -153,15 +165,23 @@ pub fn build(app: &App, width: usize, panel_h: usize) -> Task {
 
 /// Records where the figures of a doc sit. Its rows are pushed next, so they start at the
 /// current end of `t.lines`.
-fn place_figs(t: &mut Task, figs: &[blocks::FigAt], dir: Option<&std::path::Path>) {
+fn place_figs(t: &mut Task, figs: &[blocks::FigAt], dir: Option<&std::path::Path>, indent: u16) {
     let base = t.lines.len();
     for f in figs {
         let Some(caption) = f.caption else { continue };
         t.fig_lines.push(base + caption);
         if let (Some((row, cols, rows)), Some(dir)) = (f.image, dir) {
-            t.slots.push(Slot { top: base + row, cols, rows, path: dir.join(&f.file) });
+            t.slots.push(Slot { top: base + row, cols, rows, path: dir.join(&f.file), indent });
         }
     }
+}
+
+/// What the Tipp's rows start with.
+const GUTTER: &str = "▎ ";
+
+fn gutter(mut line: Line<'static>) -> Line<'static> {
+    line.spans.insert(0, Span::styled(GUTTER, Style::default().fg(super::ACCENT)));
+    line
 }
 
 /// Lines that start a block of text: not blank, and the line before is blank (or there is none).

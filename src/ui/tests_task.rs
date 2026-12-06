@@ -179,3 +179,12 @@ fn the_panel_dump() {
         assert!(s.contains(want), "{want}\n{s}");
     }
 }
+
+#[test]
+fn a_text_starting_on_an_earlier_page_never_shows_the_later_page_first() {
+    // a user: scrolling down from the top of the first task the page went from 83 to 82.
+    let c = Content { page: 83, before: before(), ..content("@page 82\n\n## 4.5 Main\n\nText.") };
+    let (s, _) = render(&app_with(c, true), 120, 24);
+    let h = header_row(&s);
+    assert!(h.trim_end_matches(['│', ' ']).ends_with("S. 82"), "{h}");
+}

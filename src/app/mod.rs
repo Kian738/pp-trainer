@@ -529,6 +529,7 @@ impl App {
 
     /// Clean quit: the marker says the session ended.
     pub fn shutdown(&mut self) {
+        self.remember_reader();
         let _ = self.store.save(&self.state);
         self.marker.active = false;
         self.touch();

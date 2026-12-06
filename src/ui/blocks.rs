@@ -30,6 +30,8 @@ pub enum Action {
     Tip,
     /// Open the script at this 0-based line.
     Before(usize),
+    /// Scroll the task panel back to the top of the task text.
+    ToTask,
 }
 
 #[derive(Debug, Clone)]

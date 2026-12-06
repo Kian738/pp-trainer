@@ -202,9 +202,17 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
     clickable_rows(app, &t, start, &mut visible, Rect { y: body_y, height: (end - start) as u16, ..area });
     f.render_widget(Paragraph::new(visible), Rect { y: body_y, height: (end - start) as u16, ..area });
     if marker {
-        let n = t.paras.iter().filter(|&&p| p < start).count().max(1);
-        let text = format!("↑ {n} {} davor", if n == 1 { "Absatz" } else { "Absätze" });
-        f.render_widget(Paragraph::new(Line::from(Span::styled(text, dim()))), Rect { y: body_y - 1, height: 1, ..area });
+        let row = Rect { y: body_y - 1, height: 1, ..area };
+        // Once only the Tipp is on screen, the row above it leads back to the task.
+        if t.tip_starts.first().is_some_and(|&s| start >= s.saturating_sub(1)) {
+            let mut back = vec![Line::from(Span::styled("↑ zur Aufgabe", Style::default().fg(super::ACCENT)))];
+            act_rows(app, &mut back, row, |_| Some(Action::ToTask));
+            f.render_widget(Paragraph::new(back), row);
+        } else {
+            let n = t.paras.iter().filter(|&&p| p < start).count().max(1);
+            let text = format!("↑ {n} {} davor", if n == 1 { "Absatz" } else { "Absätze" });
+            f.render_widget(Paragraph::new(Line::from(Span::styled(text, dim()))), row);
+        }
     }
     if below {
         f.render_widget(Paragraph::new(Line::from(Span::styled("↓ mehr", dim()))), Rect { y: area.bottom() - 1, height: 1, ..area });
@@ -212,7 +220,7 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
     // A figure is drawn from the rows of it that are on screen, however little that is.
     for s in &t.slots {
         let Some((first, rows, at)) = visible_band(s.top, s.rows as usize, start, end) else { continue };
-        let r = Rect { x: area.x, y: body_y + at as u16, width: s.cols, height: rows };
+        let r = Rect { x: area.x + s.indent, y: body_y + at as u16, width: s.cols, height: rows };
         gallery.draw_band(f, &s.path, r, first, s.rows);
     }
 }

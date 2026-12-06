@@ -128,3 +128,20 @@ fn the_menu_has_a_tipp_entry_only_while_a_stage_remains_and_it_closes_the_menu()
     none.on_key(Key::Menu);
     assert!(!render(&none, 120, 40).0.contains("t  Tipp"));
 }
+
+#[test]
+fn after_a_tip_the_row_above_it_leads_back_to_the_task() {
+    // a user: after the Tipp is shown the task is hard to find again.
+    let long = (0..40).map(|i| format!("Absatz {i}")).collect::<Vec<_>>().join("\n\n");
+    let out = (0..40).map(|i| format!("ß: {i}")).collect::<Vec<_>>().join("
+");
+    let mut a = write_app(GAP, content(Some(&out), "", &long));
+    a.on_key(Key::Tip);
+    let (s, hits) = render(&a, 120, 24);
+    assert!(s.contains("↑ zur Aufgabe") && !s.contains("Absätze davor"), "{s}");
+    assert!(s.contains("▎ So soll die Ausgabe aussehen:") && s.contains("▎ ß: 0"), "the Tipp hangs off a gutter\n{s}");
+    let (r, _) = hits.actions.iter().find(|(r, _)| s.lines().nth(r.y as usize).is_some_and(|l| l.contains("zur Aufgabe"))).expect("clickable");
+    a.on_click(hits.spot(r.x + 2, r.y));
+    let (s, _) = render(&a, 120, 24);
+    assert!(s.contains("Absatz 0") && !s.contains("zur Aufgabe"), "back at the top of the task\n{s}");
+}
