@@ -134,7 +134,7 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> 
     let n = c.figures.len();
     let inline = gallery.active();
     if n > 0 && !inline {
-        let hint = if n == 1 { "Abbildung · F2 öffnet".to_string() } else { format!("{n} Abbildungen · F2 öffnet") };
+        let hint = if n == 1 { "Abbildung · Esc, dann b öffnet sie".to_string() } else { format!("{n} Abbildungen · Esc, dann b öffnet sie") };
         t.lines.push(Line::from(Span::styled(hint, dim())));
     }
     if !t.lines.is_empty() {
@@ -166,7 +166,7 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> 
             }
             _ => {
                 caption.insert(1, "nicht darstellbar".into());
-                caption.push("Umschalt+F2 öffnet".into());
+                caption.push("Esc, dann b öffnet sie".into());
                 t.lines.push(Line::from(clip_spans(vec![Span::styled(caption.join(" · "), dim())], width)));
             }
         }

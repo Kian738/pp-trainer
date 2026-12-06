@@ -9,20 +9,18 @@ impl App {
         effects
     }
 
-    fn handle_key(&mut self, key: Key) -> Vec<Effect> {
+    pub(super) fn handle_key(&mut self, key: Key) -> Vec<Effect> {
         self.notice = None;
         self.hint = None;
-        if self.help {
-            // Any key closes it, Esc included; only the next Esc quits.
-            self.help = false;
-            return vec![];
+        if self.menu {
+            return self.on_menu_key(key);
         }
         if self.list.is_some() {
             return self.on_list_key(key);
         }
         match key {
             Key::Quit => return self.quit(),
-            Key::Help => self.help = true,
+            Key::Menu => self.menu = true,
             Key::List if !self.examples.is_empty() => self.open_list(),
             Key::Pull => return vec![Effect::Pull],
             Key::Restart if self.restart_offered() => return self.restart(),
@@ -63,11 +61,12 @@ impl App {
     }
 
     /// While the list is open it takes every key: Enter goes to the example, Esc or Strg+L
-    /// closes it (Esc does not quit from there).
+    /// closes it. Ctrl+C still quits.
     fn on_list_key(&mut self, key: Key) -> Vec<Effect> {
         let Some(list) = self.list.as_mut() else { return vec![] };
         match key {
-            Key::Quit | Key::List => self.list = None,
+            Key::Quit => return self.quit(),
+            Key::Menu | Key::List => self.list = None,
             Key::Enter => {
                 let idx = list.selected();
                 self.list = None;
@@ -102,13 +101,8 @@ impl App {
         match self.phase {
             Phase::Done => {}
             Phase::Result => match key {
-                Key::Char('g') | Key::Right => self.grade(Grade::Gewusst),
-                Key::Char('n') | Key::Left => self.grade(Grade::Nochmal),
-                Key::Enter => match self.next_unrun() {
-                    Some(f) => self.select_file(f),
-                    None => self.grade(self.suggested()),
-                },
-                Key::Char('l') => self.open_list(),
+                Key::Enter | Key::Right => self.weiter(),
+                Key::Left => self.nochmal(),
                 // Typing again starts a new prediction for an experiment (not for a write task).
                 Key::Char(c) if !self.is_write() => {
                     self.input.clear();
@@ -121,16 +115,19 @@ impl App {
                 }
                 _ => {}
             },
-            // The run is going: typing would change nothing it is compared to. A grade key is
-            // kept and applied the moment the result is in.
-            Phase::Running => match key {
-                Key::Char('g') | Key::Right => self.queued = Some(Grade::Gewusst),
-                Key::Char('n') | Key::Left => self.queued = Some(Grade::Nochmal),
-                _ => {}
-            },
+            // The run is going: typing would change nothing it is compared to. "weiter" is kept
+            // and applied the moment the result is in; "nochmal" waits for the result.
+            Phase::Running => {
+                if matches!(key, Key::Enter | Key::Right) {
+                    self.queued = true;
+                }
+            }
             Phase::Predict => match key {
                 Key::Enter if self.enter_edits() => return self.edit(),
                 Key::Enter => return self.run(false),
+                // A write task whose file is already complete (or that he wants to try as it
+                // is) runs without a save: → is "go on" everywhere.
+                Key::Right if self.is_write() => return self.run(false),
                 // A write task has no prediction field: he writes in the editor.
                 _ if self.is_write() => {}
                 Key::Char(c) => self.input.insert(c),

@@ -5,7 +5,7 @@ use crate::compare::{Comparison, compare};
 use crate::content::{Content, ContentSource};
 use crate::exec::Outcome;
 use crate::input::LineInput;
-use crate::schedule::{self, Grade};
+use crate::schedule;
 use crate::session::{self, Marker, MarkerSink};
 use crate::state::{State, Store};
 use crate::write_task;
@@ -45,28 +45,28 @@ pub enum Key {
     BackTab,
     /// Ctrl+U.
     ClearLine,
-    /// Ctrl+L (also `l` on the result screen): the list of all examples.
+    /// Ctrl+L (or `l` in the menu): the list of all examples.
     List,
-    /// Ctrl+G: pull the new examples of the course repository.
+    /// Menu `h` or a click on the header notice: pull the new examples of the course repository.
     Pull,
-    /// F4 (Ctrl+E outside VS Code): open the file in the editor.
+    /// Menu `e` or a click on the path: open the file in the editor.
     Open,
     /// Ctrl+R: a write task back to the course version ("von vorn").
     Restart,
     /// Ctrl+Z: take back the last "von vorn".
     Undo,
-    /// F2: jump to the next figure of the task.
+    /// Menu `a`: jump to the next figure of the task.
     Figure,
-    /// Shift+F2: open the current figure in full size.
+    /// Menu `b`: open the current figure in full size.
     OpenFigure,
-    /// F1.
-    Help,
-    /// Esc or Ctrl+C.
+    /// Esc: closes the list or the menu, or opens the menu.
+    Menu,
+    /// Ctrl+C (and the menu's `q`): quit at once.
     Quit,
 }
 
 /// What the pointer is on: a button (acts like its key), a row of the open list, or nothing of
-/// the trainer's while the F1 box or the list is open (a click there closes it).
+/// the trainer's while the menu or the list is open (a click there closes it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hover {
     Key(Key),
@@ -111,7 +111,7 @@ pub enum Phase {
     Predict,
     Running,
     Result,
-    /// Nothing new and nothing due.
+    /// Nothing new and nothing open.
     Done,
 }
 
@@ -175,7 +175,8 @@ pub struct App {
     /// Result panel: lines scrolled down from the top.
     pub result_off: usize,
     pub metrics: RefCell<Metrics>,
-    pub help: bool,
+    /// The Esc menu is open.
+    pub menu: bool,
     /// Green, in the title: "p.c gespeichert". Gone with the next key.
     pub notice: Option<String>,
     /// Dim, in the footer: "Anfang", "keine Abbildung". Gone with the next key.
@@ -195,11 +196,11 @@ pub struct App {
     /// Runs waiting for their result.
     pending: Vec<Pending>,
     next_id: u64,
-    /// A grade pressed while the run was still going; applied when its result arrives.
-    queued: Option<Grade>,
-    /// The figure F2 jumped to last.
+    /// "weiter" pressed while the run was still going; applied when its result arrives.
+    queued: bool,
+    /// The figure the menu jumped to last.
     figure_cur: Option<usize>,
-    /// Figures opened externally so far for this example (F2 cycles without graphics).
+    /// Figures opened externally so far for this example (the menu cycles without graphics).
     figure_next: usize,
     /// Files to compile ahead; handed out with the next effects.
     prebuilds: Vec<Job>,
@@ -266,7 +267,7 @@ impl App {
             task_off: None,
             result_off: 0,
             metrics: RefCell::new(Metrics::default()),
-            help: false,
+            menu: false,
             notice: None,
             hint: None,
             error: None,
@@ -278,7 +279,7 @@ impl App {
             content: None,
             pending: Vec::new(),
             next_id: 0,
-            queued: None,
+            queued: false,
             figure_cur: None,
             figure_next: 0,
             prebuilds: Vec::new(),
@@ -300,10 +301,8 @@ impl App {
             sink,
         };
         let current = app.state.current.as_ref().and_then(|c| app.position(c));
-        let due = schedule::next(&app.examples, &app.state.cards, today, None)
-            .filter(|&i| app.card_due(i));
-        // A fresh home starts at the first unfinished example in course order.
-        match due.or(current).or_else(|| schedule::next(&app.examples, &app.state.cards, today, None)) {
+        // Back where he was; a fresh home starts at the first new example in course order.
+        match current.or_else(|| schedule::next(&app.examples, &app.state.cards, None)) {
             Some(i) => app.goto(i),
             None => app.finish(),
         }
@@ -343,10 +342,6 @@ impl App {
         self.examples.iter().position(|e| e.name == name)
     }
 
-    fn card_due(&self, i: usize) -> bool {
-        self.state.cards.get(&self.examples[i].name).is_some_and(|c| c.is_due(self.today))
-    }
-
     /// Shows example `i` from the start.
     pub fn goto(&mut self, i: usize) {
         if self.examples.is_empty() {
@@ -358,7 +353,7 @@ impl App {
         self.input.clear();
         // Runs still going belong to what he left: their outcomes are dropped.
         self.pending.clear();
-        self.queued = None;
+        self.queued = false;
         self.error = None;
         self.reset_scroll();
         let name = self.examples[self.idx].name.clone();
@@ -373,7 +368,7 @@ impl App {
         let _ = self.store.save(&self.state);
         self.touch();
         self.queue_prebuild(self.idx, 0);
-        if let Some(n) = schedule::next(&self.examples, &self.state.cards, self.today, Some(self.idx)) {
+        if let Some(n) = schedule::next(&self.examples, &self.state.cards, Some(self.idx)) {
             self.queue_prebuild(n, 0);
         }
         // Each visit to a write task opens its file once (VS Code only).
@@ -404,7 +399,7 @@ impl App {
                     chapter: e.chapter,
                     name: e.label.clone(),
                     label: e.topic.clone(), // number, then the folder's topic
-                    state: crate::list::state_word(self.state.cards.get(&e.name), self.today),
+                    state: schedule::state_word(self.state.cards.get(&e.name)).into(),
                     mode: crate::list::mode_word(crate::write_task::is_write_task(&code, &task)),
                 }
             })
@@ -490,6 +485,8 @@ impl App {
 
 mod divider;
 mod keys;
+mod menu;
+pub use menu::MenuItem;
 mod nav;
 mod pointer;
 mod restart;
@@ -502,3 +499,5 @@ mod tests;
 mod tests_ux;
 #[cfg(test)]
 mod tests_list;
+#[cfg(test)]
+mod tests_menu;

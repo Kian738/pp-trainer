@@ -1,5 +1,5 @@
 //! The start screen when no course folder is found: Enter clones the course into the default
-//! folder, Esc quits. The state machine is pure; `clone_screen` drives it with the terminal and
+//! folder, Ctrl+C quits. The state machine is pure; `clone_screen` drives it with the terminal and
 //! a background clone.
 
 use crate::app::Key;
@@ -42,7 +42,7 @@ impl Start {
 
     pub fn on_key(&mut self, key: Key) -> Step {
         match (key, &self.stage) {
-            // A clone in progress is not cut off halfway: Esc waits for it.
+            // A clone in progress is not cut off halfway: Ctrl+C waits for it.
             (Key::Quit, Stage::Cloning) | (Key::Enter, Stage::Cloning) => Step::Stay,
             (Key::Quit, _) => Step::Quit,
             (Key::Enter, _) => {
@@ -113,17 +113,17 @@ mod tests {
     }
 
     #[test]
-    fn enter_clones_and_esc_quits() {
+    fn enter_clones_and_ctrl_c_quits() {
         let mut st = Start::new(dir());
         assert_eq!(st.on_key(Key::Char('x')), Step::Stay);
         assert_eq!(st.on_key(Key::Enter), Step::Clone);
         assert_eq!(st.stage, Stage::Cloning);
         assert_eq!(st.on_key(Key::Enter), Step::Stay, "no second clone while one runs");
-        assert_eq!(st.on_key(Key::Quit), Step::Stay, "Esc waits for the clone");
+        assert_eq!(st.on_key(Key::Quit), Step::Stay, "Ctrl+C waits for the clone");
     }
 
     #[test]
-    fn esc_quits_when_nothing_runs() {
+    fn ctrl_c_quits_when_nothing_runs() {
         let mut st = Start::new(dir());
         assert_eq!(st.on_key(Key::Quit), Step::Quit);
     }
@@ -136,7 +136,7 @@ mod tests {
         assert_eq!(st.stage, Stage::Failed("fatal: nope".into()));
         assert_eq!(st.on_key(Key::Enter), Step::Clone, "nochmal");
         st.stage = Stage::Failed("fatal: nope".into());
-        assert_eq!(st.on_key(Key::Quit), Step::Quit, "after a failure Esc quits");
+        assert_eq!(st.on_key(Key::Quit), Step::Quit, "after a failure Ctrl+C quits");
     }
 
     #[test]

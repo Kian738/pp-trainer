@@ -3,10 +3,6 @@
 use crate::app::Key;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-/// What the screen calls the keys that VS Code's terminal would swallow as Ctrl+G / F1.
-pub const PULL_KEY: &str = "F9";
-pub const HELP_KEY: &str = "F8";
-
 pub fn map(ev: KeyEvent) -> Option<Key> {
     // Windows reports releases too.
     if ev.kind == KeyEventKind::Release {
@@ -22,10 +18,8 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
         KeyCode::Char('b') if alt => Key::WordLeft,
         KeyCode::Char('f') if alt => Key::WordRight,
         KeyCode::Char('c') if ctrl => Key::Quit,
-        KeyCode::Char('e') if ctrl => Key::Open,
         KeyCode::Char('u') if ctrl => Key::ClearLine,
         KeyCode::Char('l') if ctrl => Key::List,
-        KeyCode::Char('g') if ctrl => Key::Pull,
         KeyCode::Char('r') if ctrl => Key::Restart,
         KeyCode::Char('z') if ctrl => Key::Undo,
         // Ctrl+Backspace is Ctrl+H in some terminals; Ctrl+W as in shells.
@@ -36,7 +30,8 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
         KeyCode::Backspace => Key::Backspace,
         KeyCode::Delete => Key::Delete,
         KeyCode::Enter => Key::Enter,
-        KeyCode::Esc => Key::Quit,
+        // Esc always reaches the program, in VS Code too: it opens and closes the menu.
+        KeyCode::Esc => Key::Menu,
         KeyCode::Left if ctrl || alt => Key::WordLeft,
         KeyCode::Right if ctrl || alt => Key::WordRight,
         KeyCode::Left => Key::Left,
@@ -53,16 +48,6 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
         KeyCode::PageDown => Key::PageDown,
         KeyCode::Tab => Key::Tab,
         KeyCode::BackTab => Key::BackTab,
-        // F1 and Ctrl+G are VS Code commands (command palette, recent directory): they never reach
-        // the shell there. F8 and F9 are not on its skip list; the old keys stay outside VS Code.
-        KeyCode::F(1 | 8) => Key::Help,
-        KeyCode::F(9) => Key::Pull,
-        // Ctrl+E is swallowed by VS Code's terminal (quick open); F4 reaches the program.
-        KeyCode::F(4) => Key::Open,
-        KeyCode::F(2) if shift => Key::OpenFigure,
-        KeyCode::F(2) => Key::Figure,
-        // Some terminals send Shift+F2 as F14.
-        KeyCode::F(14) => Key::OpenFigure,
         _ => return None,
     })
 }
@@ -84,33 +69,29 @@ mod tests {
     }
 
     #[test]
-    fn the_list_and_the_course_pull_have_free_keys() {
+    fn the_list_restart_and_undo_have_free_keys() {
         assert_eq!(k(KeyCode::Char('l'), KeyModifiers::CONTROL), Some(Key::List));
-        assert_eq!(k(KeyCode::Char('g'), KeyModifiers::CONTROL), Some(Key::Pull));
+        assert_eq!(k(KeyCode::Char('r'), KeyModifiers::CONTROL), Some(Key::Restart));
+        assert_eq!(k(KeyCode::Char('z'), KeyModifiers::CONTROL), Some(Key::Undo));
         assert_eq!(k(KeyCode::Char('u'), KeyModifiers::CONTROL), Some(Key::ClearLine), "Strg+U still clears");
     }
 
+    /// VS Code's terminal and others swallow F-keys and Ctrl+E / Ctrl+G, so none of them is used.
     #[test]
-    fn vscode_passes_these_keys_and_f4_opens_the_file() {
-        assert_eq!(k(KeyCode::Char('r'), KeyModifiers::CONTROL), Some(Key::Restart));
-        assert_eq!(k(KeyCode::Char('z'), KeyModifiers::CONTROL), Some(Key::Undo));
-        assert_eq!(k(KeyCode::F(4), KeyModifiers::NONE), Some(Key::Open));
-        assert_eq!(k(KeyCode::Char('e'), KeyModifiers::CONTROL), Some(Key::Open), "still works outside VS Code");
-    }
-
-    /// VS Code's terminal keeps F1 (command palette) and Ctrl+G (recent directory) for itself, so
-    /// the screen advertises F8 and F9; the old keys still work in other terminals.
-    #[test]
-    fn help_and_pull_have_keys_vscode_passes_on() {
-        assert_eq!(k(KeyCode::F(8), KeyModifiers::NONE), Some(Key::Help));
-        assert_eq!(k(KeyCode::F(9), KeyModifiers::NONE), Some(Key::Pull));
-        assert_eq!(k(KeyCode::F(1), KeyModifiers::NONE), Some(Key::Help));
-        assert_eq!((PULL_KEY, HELP_KEY), ("F9", "F8"));
+    fn no_f_key_and_no_ctrl_e_or_g_does_anything() {
+        for n in 1..=24 {
+            for m in [KeyModifiers::NONE, KeyModifiers::SHIFT, KeyModifiers::CONTROL, KeyModifiers::ALT] {
+                assert_eq!(k(KeyCode::F(n), m), None, "F{n} {m:?}");
+            }
+        }
+        assert_eq!(k(KeyCode::Char('e'), KeyModifiers::CONTROL), None);
+        assert_eq!(k(KeyCode::Char('g'), KeyModifiers::CONTROL), None);
     }
 
     #[test]
-    fn f2_opens_a_figure() {
-        assert_eq!(k(KeyCode::F(2), KeyModifiers::NONE), Some(Key::Figure));
+    fn esc_is_the_menu_and_ctrl_c_quits() {
+        assert_eq!(k(KeyCode::Esc, KeyModifiers::NONE), Some(Key::Menu));
+        assert_eq!(k(KeyCode::Char('c'), KeyModifiers::CONTROL), Some(Key::Quit));
     }
 
     #[test]
@@ -125,8 +106,6 @@ mod tests {
         assert_eq!(k(KeyCode::Right, c), Some(Key::WordRight));
         assert_eq!(k(KeyCode::Char('b'), a), Some(Key::WordLeft));
         assert_eq!(k(KeyCode::Char('f'), a), Some(Key::WordRight));
-        assert_eq!(k(KeyCode::F(2), s), Some(Key::OpenFigure));
-        assert_eq!(k(KeyCode::F(14), n), Some(Key::OpenFigure));
     }
 
     #[test]

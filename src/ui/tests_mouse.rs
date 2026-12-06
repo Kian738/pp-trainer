@@ -88,16 +88,16 @@ fn the_kursrepo_notice_pulls_when_clicked() {
 }
 
 #[test]
-fn a_click_outside_the_f1_box_closes_it_and_inside_does_nothing() {
+fn a_click_outside_the_menu_closes_it_and_inside_does_nothing() {
     let mut app = app();
-    app.on_key(Key::Help);
+    app.on_key(Key::Menu);
     let (hits, _) = frame(&app, 110, 32);
-    let r = hits.help;
+    let r = hits.menu;
     assert!(r.width > 0, "the box is drawn");
-    assert_eq!(hits.spot(r.x + 2, r.y + 2), None, "inside: nothing");
-    assert!(app.on_click(None).is_empty() && app.help, "nothing is pointed at: still open");
+    assert_eq!(hits.spot(r.x + 2, r.y + r.height - 2), None, "inside, off the rows: nothing");
+    assert!(app.on_click(None).is_empty() && app.menu, "nothing is pointed at: still open");
     assert!(app.on_click(hits.spot(0, 31)).is_empty());
-    assert!(!app.help, "outside closes the box");
+    assert!(!app.menu, "outside closes the box");
 }
 
 #[test]
@@ -133,20 +133,20 @@ fn a_click_outside_the_list_closes_it() {
     assert!(app.list.is_none());
 }
 
-/// Regression: the "F8 Hilfe" hint sits on the right end of the footer; a wide button before it
+/// Regression: the "Esc Menü" hint sits on the right end of the footer; a wide button before it
 /// (a long hint, "von vorn") used to win the hit test over the cells they shared.
 #[test]
-fn the_help_hint_is_never_covered_by_an_earlier_footer_button() {
+fn the_menu_hint_is_never_covered_by_an_earlier_footer_button() {
     let mut app = app();
     app.hint = Some("ein sehr langer Hinweis der bis weit nach rechts reicht und den Rest des Fusses fuellt ·····".to_string());
     for w in [40u16, 60, 80, 110] {
         let (hits, _) = frame(&app, w, 24);
-        let (r, _) = hits.buttons.iter().find(|(_, k)| *k == Key::Help).expect("the hint is a button");
-        for (other, k) in hits.buttons.iter().filter(|(_, k)| *k != Key::Help) {
-            assert!(other.right() <= r.x || other.y != r.y, "{k:?} overlaps the help hint at width {w}");
+        let (r, _) = hits.buttons.iter().find(|(_, k)| *k == Key::Menu).expect("the hint is a button");
+        for (other, k) in hits.buttons.iter().filter(|(_, k)| *k != Key::Menu) {
+            assert!(other.right() <= r.x || other.y != r.y, "{k:?} overlaps the menu hint at width {w}");
         }
-        assert_eq!(hits.spot(r.x, r.y), Some(Hover::Key(Key::Help)), "width {w}");
-        assert_eq!(hits.spot(r.right() - 1, r.y), Some(Hover::Key(Key::Help)), "width {w}");
+        assert_eq!(hits.spot(r.x, r.y), Some(Hover::Key(Key::Menu)), "width {w}");
+        assert_eq!(hits.spot(r.right() - 1, r.y), Some(Hover::Key(Key::Menu)), "width {w}");
     }
 }
 

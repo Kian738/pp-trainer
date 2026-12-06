@@ -42,7 +42,7 @@ fn run() -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = match cli::find_root(arg.as_deref(), &cwd, store.load().root, Some(course::default_dir())) {
         Ok(root) => root,
-        // No course and no argument: offer to clone it (Esc quits).
+        // No course and no argument: offer to clone it (Ctrl+C quits).
         Err(_) if arg.is_none() => match start::clone_screen(course::default_dir()).map_err(|e| e.to_string())? {
             Some(root) => root,
             None => return Ok(()),
@@ -94,7 +94,7 @@ fn run() -> Result<(), String> {
     result
 }
 
-/// The course repository's background git work: a fetch at start, pulls on Strg+G. Results come
+/// The course repository's background git work: a fetch at start, pulls on request. Results come
 /// back on `rx` and are handed to the app by the event loop.
 struct RepoJobs {
     root: PathBuf,

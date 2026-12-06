@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub const VSCODE_TIP: &str = "Tipp: pp im Terminal von VS Code starten – dann bleibt alles in einem Fenster.";
+pub const VSCODE_TIP: &str = "Tipp: pp im VS-Code-Terminal starten";
 
 impl App {
     pub(super) fn reset_scroll(&mut self) {
@@ -43,7 +43,7 @@ impl App {
         self.scroll = if up { self.scroll.saturating_sub(1) } else { (self.scroll + 1).min(last) };
     }
 
-    fn figure_count(&self) -> usize {
+    pub(super) fn figure_count(&self) -> usize {
         self.content.as_ref().map_or(0, |c| c.figures.len())
     }
 
@@ -53,8 +53,8 @@ impl App {
         Some(dir.join(&c.figures.get(i)?.file))
     }
 
-    /// F2. With a graphics protocol the figures are in the task: F2 scrolls to the next one and
-    /// a further F2 after the last opens it in the viewer. Without, F2 opens them in turn.
+    /// Menu `a`. With a graphics protocol the figures are in the task: it scrolls to the next one
+    /// and once more after the last opens it in the viewer. Without, it opens them in turn.
     pub(super) fn on_figure(&mut self) -> Vec<Effect> {
         let n = self.figure_count();
         if n == 0 {
@@ -75,7 +75,7 @@ impl App {
         self.open_figure(i)
     }
 
-    /// Shift+F2: the figure F2 is at (the first one) in full size.
+    /// Menu `b`: the figure `a` is at (the first one) in full size.
     pub(super) fn on_open_figure(&mut self) -> Vec<Effect> {
         let n = self.figure_count();
         if n == 0 {

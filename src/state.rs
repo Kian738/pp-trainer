@@ -65,7 +65,10 @@ impl Store for JsonStore {
 /// `PP_TRAINER_HOME`, else `%USERPROFILE%\.pp-trainer`.
 pub fn home() -> PathBuf {
     if let Some(h) = std::env::var_os("PP_TRAINER_HOME") {
-        return PathBuf::from(h);
+        // Absolute: the compiler runs inside the example's folder, a relative exe path would
+        // land there.
+        let h = PathBuf::from(h);
+        return std::path::absolute(&h).unwrap_or(h);
     }
     let user = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_else(|| ".".into());
     PathBuf::from(user).join(".pp-trainer")
@@ -98,7 +101,7 @@ pub mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schedule::{Card, Grade, grade};
+    use crate::schedule::{Card, Mark, record};
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pp-trainer-test-{name}-{}", std::process::id()));
@@ -113,13 +116,13 @@ mod tests {
         assert_eq!(store.load(), State::default(), "missing file is a fresh start");
         let mut s = State { current: Some("04.06i_x".into()), ..State::default() };
         let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
-        s.cards.insert("04.06i_x".into(), grade(&Card::default(), Grade::Nochmal, today));
+        s.cards.insert("04.06i_x".into(), record(&Card::default(), Mark::Open, today));
         store.save(&s).unwrap();
         let back = store.load();
         assert_eq!(back.cards, s.cards);
         assert_eq!(back.version, 1);
         let text = std::fs::read_to_string(&store.path).unwrap();
-        assert!(text.contains("\"nochmal\"") && text.contains("2026-12-08"), "{text}");
+        assert!(text.contains("\"open\"") && text.contains("2026-12-05") && !text.contains("due"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

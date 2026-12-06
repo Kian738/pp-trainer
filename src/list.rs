@@ -1,9 +1,6 @@
 //! The list of all examples (Strg+L): rows grouped by chapter, one cursor that only stops on
 //! examples, and the words for each row's state. Pure: the app fills in the items.
 
-use crate::schedule::Card;
-use crate::ui::relative;
-use chrono::NaiveDate;
 use std::cell::Cell;
 
 /// One example as the list shows it.
@@ -14,7 +11,7 @@ pub struct Item {
     pub chapter: u32,
     pub name: String,
     pub label: String,
-    /// "neu", "fällig", "nochmal · in 3 Tagen", "gewusst".
+    /// "neu", "offen" or "erledigt".
     pub state: String,
     /// "Vorhersagen" or "Schreiben".
     pub mode: &'static str,
@@ -34,19 +31,6 @@ pub struct Overlay {
     pub cursor: usize,
     pub top: Cell<usize>,
     pub view: Cell<usize>,
-}
-
-/// "neu", "fällig", "nochmal · in 3 Tagen", "gewusst".
-pub fn state_word(card: Option<&Card>, today: NaiveDate) -> String {
-    match card {
-        None => "neu".into(),
-        Some(c) if c.seen.is_none() => "neu".into(),
-        Some(c) if c.is_due(today) => "fällig".into(),
-        Some(c) => match c.due {
-            Some(d) => format!("nochmal · {}", relative(today, d)),
-            None => "gewusst".into(),
-        },
-    }
 }
 
 pub fn mode_word(write: bool) -> &'static str {
@@ -214,16 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn state_words_follow_the_card() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
-        let later_day = today + chrono::Days::new(3);
-        assert_eq!(state_word(None, today), "neu");
-        let due = Card { seen: Some(today), last: None, round: 0, due: Some(today) };
-        assert_eq!(state_word(Some(&due), today), "fällig");
-        let later = Card { seen: Some(today), last: None, round: 0, due: Some(later_day) };
-        assert_eq!(state_word(Some(&later), today), "nochmal · in 3 Tagen");
-        let done = Card { seen: Some(today), last: None, round: 0, due: None };
-        assert_eq!(state_word(Some(&done), today), "gewusst");
+    fn mode_words() {
         assert_eq!(mode_word(true), "Schreiben");
         assert_eq!(mode_word(false), "Vorhersagen");
     }

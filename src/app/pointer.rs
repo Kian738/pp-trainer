@@ -36,12 +36,12 @@ impl App {
     }
 
     /// A click on `spot`: a button runs its key, a list row opens its example, and a click
-    /// outside the F1 box or the list closes it (like Esc does).
+    /// outside the menu or the list closes it (like Esc does).
     pub fn on_click(&mut self, spot: Option<Hover>) -> Vec<Effect> {
         match spot {
             None => vec![],
             Some(Hover::Outside) => {
-                self.help = false;
+                self.menu = false;
                 self.list = None;
                 vec![]
             }

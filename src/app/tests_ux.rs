@@ -1,4 +1,4 @@
-//! Scrolling, figures, queued grades, job ids, navigation limits and the hints.
+//! Scrolling, figures, a queued weiter, job ids, navigation limits and the hints.
 
 use super::tests::*;
 use super::*;
@@ -46,20 +46,22 @@ fn the_prediction_is_the_one_typed_when_the_run_started() {
 }
 
 #[test]
-fn a_grade_pressed_while_running_is_applied_with_the_result() {
+fn a_weiter_pressed_while_running_is_recorded_by_the_result() {
     let mut r = rig();
     r.app.goto(1);
+    typed(&mut r.app, "y");
     let job = the_run(r.app.on_key(Key::Enter));
-    r.app.on_key(Key::Left);
-    assert!(r.app.state.cards.is_empty(), "nothing graded before the result is there");
-    r.app.on_outcome(&job, ran("x\n"));
+    r.app.on_key(Key::Right);
+    assert!(r.app.state.cards.is_empty(), "nothing recorded before the result is there");
+    r.app.on_outcome(&job, ran("x
+"));
     let card = &r.app.state.cards["04.06i_integer_promotion"];
-    assert_eq!(card.last, Some(Grade::Nochmal));
+    assert_eq!(card.last, Some(crate::schedule::Mark::Open), "the typed prediction was off");
     assert_eq!(r.app.current().unwrap().name, "05.06m_ß");
 }
 
 #[test]
-fn a_queued_grade_does_not_follow_him_to_the_next_example() {
+fn a_queued_weiter_does_not_follow_him_to_the_next_example() {
     let mut r = rig();
     r.app.goto(1);
     let job = the_run(r.app.on_key(Key::Enter));

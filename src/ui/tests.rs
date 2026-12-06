@@ -7,6 +7,7 @@ use crate::diag::{Diag, Kind};
 use crate::exec::{Outcome, Ran};
 use crate::session::fake::MemMarker;
 use crate::state::fake::MemStore;
+use chrono::NaiveDate;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
@@ -16,14 +17,14 @@ fn day() -> NaiveDate {
 
 const P: &str = "#include <stdio.h>\n\nint main(void)\n{\n\tchar b = 0xff;\n\tprintf(\"b: %u\\n\", b);\n}\n";
 
-fn files() -> FakeSource {
+pub(super) fn files() -> FakeSource {
     FakeSource::with(&[
         ("04.06i_integer_promotion", "p.c", P),
         ("05.06m_ß", "p.c", "printf(\"ß: %s\\n\", \"ToDo: Hier Hex-Werte einfügen\");"),
     ])
 }
 
-fn app() -> App {
+pub(super) fn app() -> App {
     app_with(MemContent::default())
 }
 
@@ -31,11 +32,11 @@ fn app_with(content: MemContent) -> App {
     app_on(files(), content)
 }
 
-fn app_on(src: FakeSource, content: MemContent) -> App {
+pub(super) fn app_on(src: FakeSource, content: MemContent) -> App {
     App::new(Box::new(src), Box::new(content), Box::new(MemStore::default()), Box::new(MemMarker::default()), day()).unwrap()
 }
 
-fn render(app: &App, w: u16, h: u16) -> (String, Hits) {
+pub(super) fn render(app: &App, w: u16, h: u16) -> (String, Hits) {
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
     let mut hits = Hits::default();
     t.draw(|f| hits = draw(f, app)).unwrap();
@@ -50,11 +51,11 @@ fn render(app: &App, w: u16, h: u16) -> (String, Hits) {
     (s, hits)
 }
 
-fn ran(stdout: &str) -> Ran {
+pub(super) fn ran(stdout: &str) -> Ran {
     Ran { stdout: stdout.into(), code: Some(0), millis: 12, ..Ran::default() }
 }
 
-fn answer_with(app: &mut App, outcome: Outcome) {
+pub(super) fn answer_with(app: &mut App, outcome: Outcome) {
     let fx = app.on_key(Key::Enter);
     let fx: Vec<_> = fx.into_iter().filter(|e| !matches!(e, Effect::Prebuild(_))).collect();
     let [Effect::Run(job)] = fx.as_slice() else { panic!("{fx:?}") };
@@ -62,17 +63,17 @@ fn answer_with(app: &mut App, outcome: Outcome) {
     app.on_outcome(&job, outcome);
 }
 
-fn answer(app: &mut App, stdout: &str, diags: Vec<Diag>) {
+pub(super) fn answer(app: &mut App, stdout: &str, diags: Vec<Diag>) {
     answer_with(app, Outcome { diags, run: Some(ran(stdout)), ..Outcome::default() });
 }
 
-fn typed(app: &mut App, text: &str) {
+pub(super) fn typed(app: &mut App, text: &str) {
     text.chars().for_each(|c| {
         app.on_key(Key::Char(c));
     });
 }
 
-fn wants(s: &str, list: &[&str]) {
+pub(super) fn wants(s: &str, list: &[&str]) {
     for want in list {
         assert!(s.contains(want), "missing {want:?} in\n{s}");
     }
@@ -82,7 +83,7 @@ fn wants(s: &str, list: &[&str]) {
 fn predict_screen() {
     let a = app();
     let (s, hits) = render(&a, 120, 24);
-    wants(&s, &["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Vorhersagen", "Was gibt es aus?", "Tippen oder nur denken.", "Enter: ausführen", "F8 Hilfe", "char b = 0xff;", "Code · nur lesen"]);
+    wants(&s, &["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Vorhersagen", "Was gibt es aus?", "Tippen oder nur denken.", "Enter ausführen", "Esc Menü", "char b = 0xff;", "Code · nur lesen"]);
     assert!(hits.buttons.iter().any(|(_, k)| *k == Key::Enter));
 }
 
@@ -93,18 +94,19 @@ fn result_screen_with_a_wrong_word_and_a_warning() {
     let w = Diag { kind: Kind::Warning, line: 5, col: 11, message: "overflow in conversion".into(), flag: Some("-Woverflow".into()) };
     answer(&mut a, "b: 4294967295\n", vec![w]);
     let (s, hits) = render(&a, 120, 24);
-    wants(&s, &["Ausgabe", "Exit 0 · 12 ms", "b: 4294967295", "Deine Vorhersage", "b: 255", "Zeile 1 anders", "Warnung", "Z. 5", "-Woverflow", "← nochmal", "gewusst →", "Enter: nochmal", "▌"]);
+    wants(&s, &["Ausgabe", "Exit 0 · 12 ms", "b: 4294967295", "Deine Vorhersage", "b: 255", "Zeile 1 anders", "Warnung", "Z. 5", "-Woverflow", "← nochmal", "Enter weiter", "▌"]);
     let keys: Vec<Key> = hits.buttons.iter().map(|h| h.1).collect();
-    assert!(keys.contains(&Key::Left) && keys.contains(&Key::Right) && keys.contains(&Key::Enter));
+    assert!(keys.contains(&Key::Left) && keys.contains(&Key::Enter));
+    assert!(!keys.contains(&Key::Right), "one button per action: weiter is Enter");
 }
 
 #[test]
-fn a_right_prediction_is_called_right_and_the_footer_suggests_gewusst() {
+fn a_right_prediction_is_called_right_and_the_footer_has_a_green_weiter() {
     let mut a = app();
     typed(&mut a, "b: 255");
     answer(&mut a, "b: 255\n", vec![]);
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["stimmt", "Enter: gewusst"]);
+    wants(&s, &["stimmt", "Enter weiter"]);
 }
 
 #[test]
@@ -121,17 +123,18 @@ fn gap_examples_say_so() {
     let mut a = app();
     a.on_key(Key::PageDown);
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["In VS Code schreiben", "Enter: im Editor öffnen"]);
-    assert!(!s.contains("Enter: ausführen") && !s.contains("Was gibt es aus?"));
+    wants(&s, &["In VS Code schreiben", "Enter im Editor öffnen"]);
+    assert!(!s.contains("Enter ausführen") && !s.contains("Was gibt es aus?"));
 }
 
 #[test]
-fn done_screen_names_the_next_return() {
+fn done_screen_says_all_through_and_how_to_quit() {
     let mut a = app();
-    a.grade(crate::schedule::Grade::Nochmal);
-    a.grade(crate::schedule::Grade::Gewusst);
+    a.advance();
+    a.advance();
     let (s, _) = render(&a, 100, 20);
-    wants(&s, &["Alles durch.", "Nächste Wiederholung", "04.06i integer promotion", "in 3 Tagen", "Esc  beenden", "Kap. 5", "1/1"]);
+    wants(&s, &["Alles durch.", "Strg+C beenden", "Kap. 5", "1/1"]);
+    assert!(!s.contains("Wiederholung") && !s.contains("Tagen"), "{s}");
 }
 
 #[test]
@@ -153,21 +156,13 @@ fn small_terminals_do_not_panic() {
     for (w, h) in [(60, 20), (30, 8), (10, 4), (1, 1)] {
         render(&a, w, h);
     }
-    a.on_key(Key::Help);
-    for (w, h) in [(120, 30), (20, 6)] {
+    a.on_key(Key::Menu);
+    for (w, h) in [(120, 30), (80, 24), (20, 6)] {
         let (s, _) = render(&a, w, h);
         if w == 120 {
-            wants(&s, &["F4", "Esc oder Klick schließt"]);
+            wants(&s, &["Liste aller Beispiele", "Esc oder Klick schließt"]);
         }
     }
-}
-
-#[test]
-fn relative_days() {
-    let d = day();
-    assert_eq!(relative(d, d), "heute");
-    assert_eq!(relative(d, d + chrono::Days::new(1)), "morgen");
-    assert_eq!(relative(d, d + chrono::Days::new(10)), "in 10 Tagen");
 }
 
 const NAME: &str = "04.06i_integer_promotion";
@@ -194,7 +189,7 @@ fn with_content(c: Content) -> App {
 #[test]
 fn task_text_shows_in_predict() {
     let (s, _) = render(&with_content(script("Was druckt dieses Programm?\n\nDenk an die Promotion.")), 120, 24);
-    wants(&s, &["4.6 Funktion printf zur Textausgabe · S. 95", "Was druckt dieses Programm?", "Denk an die Promotion.", "Abbildung · F2 öffnet", "Was gibt es aus?", "Tippen oder nur denken."]);
+    wants(&s, &["4.6 Funktion printf zur Textausgabe · S. 95", "Was druckt dieses Programm?", "Denk an die Promotion.", "Abbildung · Esc, dann b öffnet sie", "Was gibt es aus?", "Tippen oder nur denken."]);
 }
 
 #[test]
@@ -348,7 +343,7 @@ fn hints_show_in_the_footer() {
     let mut a = app();
     a.on_key(Key::PageUp);
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["Anfang", "F8 Hilfe"]);
+    wants(&s, &["Anfang", "Esc Menü"]);
 }
 
 #[test]
@@ -360,9 +355,9 @@ fn an_empty_main_shows_the_gap_hint_instead_of_a_bare_question() {
     assert!(!s.contains("Was gibt es aus?"), "a gap is written, not predicted");
 }
 
-const PI_SRC: &str = "#include <stdio.h>\n\nint main()\n{\n\n\tprintf(\"pi: %.15lf\\n\", pi); // soll: pi: 3.141592653589793\n}";
+pub(super) const PI_SRC: &str = "#include <stdio.h>\n\nint main()\n{\n\n\tprintf(\"pi: %.15lf\\n\", pi); // soll: pi: 3.141592653589793\n}";
 
-fn pi_app() -> App {
+pub(super) fn pi_app() -> App {
     let content = MemContent::default();
     let task = "Die Konstante entspricht der Bitkombination 0x400921fb54442d18.\n\nc) Geben Sie den Code an, mit dem Sie die Variable pi definieren.";
     content.put("05.06l_pi", "/x", Content { task: task.into(), ..Content::default() });
@@ -375,7 +370,7 @@ fn pi_app() -> App {
 fn a_write_task_opens_the_editor_and_checks_the_soll_output() {
     let mut a = pi_app();
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["In VS Code schreiben", "Enter: im Editor öffnen", "Geben Sie den Code an"]);
+    wants(&s, &["In VS Code schreiben", "Enter im Editor öffnen", "Geben Sie den Code an"]);
     assert!(!s.contains("Was gibt es aus?"), "{s}");
     let fx = a.on_key(Key::Enter);
     assert!(fx.iter().any(|e| matches!(e, Effect::Edit { line: 6, .. })), "{fx:?}");
@@ -395,13 +390,13 @@ fn a_write_task_opens_the_editor_and_checks_the_soll_output() {
     a.on_outcome(&j, Outcome { run: Some(ran("pi: 3.141592653589793\n")), ..Outcome::default() });
     let (s, _) = render(&a, 120, 24);
     wants(&s, &["✓ stimmt", "Ausgabe"]);
-    assert_eq!(a.suggested(), crate::schedule::Grade::Gewusst);
+    assert_eq!(a.suggested(), crate::schedule::Mark::Done);
 
     let j = job(a.on_changes(std::slice::from_ref(&save), false));
     a.on_outcome(&j, Outcome { run: Some(ran("pi: 3.14\n")), ..Outcome::default() });
     let (s, _) = render(&a, 120, 24);
     wants(&s, &["Zeile 1 anders", "Erwartet", "pi: 3.141592653589793"]);
-    assert_eq!(a.suggested(), crate::schedule::Grade::Nochmal);
+    assert_eq!(a.suggested(), crate::schedule::Mark::Open);
 }
 
 #[test]

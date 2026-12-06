@@ -2,10 +2,9 @@
 //! block with the mode and, for a prediction, the field. After the run: the result, scrolled
 //! from its top, and the task again below it, so he can still read what was asked.
 
-use super::{ACCENT, bold, dim, measure, relative, result, task};
+use super::{ACCENT, bold, dim, measure, result, task};
 use crate::app::{App, Phase};
 use crate::figures::{Gallery, visible_band};
-use crate::schedule;
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style};
@@ -120,7 +119,7 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
     }
     if let Some((row, x)) = cursor
         && app.phase != Phase::Running
-        && !app.help
+        && !app.menu
         && (row as u16) < fixed_h
     {
         f.set_cursor_position(Position { x: inner.x + 2 + x as u16, y: bottom.y + row as u16 });
@@ -175,7 +174,7 @@ fn visible(text: &str, cursor: usize, width: usize) -> (String, usize) {
     (chars[start..chars.len().min(start + width)].iter().collect(), cursor - start)
 }
 
-/// Nothing new and nothing due, or nothing at all.
+/// Nothing new and nothing open, or nothing at all.
 pub fn done(f: &mut Frame, app: &App, area: Rect) {
     let mut lines = vec![Line::default()];
     if app.examples.is_empty() {
@@ -188,13 +187,6 @@ pub fn done(f: &mut Frame, app: &App, area: Rect) {
     lines.push(Line::from(Span::styled("Alles durch.", bold().fg(ACCENT))));
     lines.push(Line::default());
     lines.push(Line::from("Neue Beispiele kommen nach git pull von selbst dazu."));
-    if let Some((e, d)) = schedule::next_return(&app.examples, &app.state.cards) {
-        lines.push(Line::from(vec![
-            Span::raw("Nächste Wiederholung: "),
-            Span::styled(format!("{} {}", e.label, e.topic), bold()),
-            Span::raw(format!(", {}.", relative(app.today, d))),
-        ]));
-    }
     lines.push(Line::default());
     lines.push(Line::from(Span::styled("Bild↑ Bild↓ blättert durch alle Beispiele.", dim())));
     f.render_widget(Paragraph::new(lines).block(block()), area);

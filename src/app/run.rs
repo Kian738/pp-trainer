@@ -1,6 +1,7 @@
-//! Running a file, its outcome and grading.
+//! Running a file, its outcome and moving on (weiter / nochmal).
 
 use super::*;
+use crate::schedule::Mark;
 
 impl App {
     pub(super) fn run(&mut self, from_save: bool) -> Vec<Effect> {
@@ -39,43 +40,47 @@ impl App {
             }
         }
         self.touch();
-        if self.phase == Phase::Result
-            && let Some(g) = self.queued.take()
-        {
-            self.grade(g);
+        if self.phase == Phase::Result && self.queued {
+            self.queued = false;
+            self.weiter();
         }
     }
 
     /// The worker or the prebuilder died: nothing pending will ever answer.
     pub fn on_worker_lost(&mut self) {
         self.pending.clear();
-        self.queued = None;
+        self.queued = false;
         self.error = Some("Fehler: Ausführung abgebrochen – Enter versucht es erneut".into());
         if self.phase == Phase::Running {
             self.phase = Phase::Predict;
         }
     }
 
-    /// What Enter does on the result: gewusst unless his typed prediction was off.
-    pub fn suggested(&self) -> Grade {
+    /// How the result ends the example: done unless his typed prediction was off.
+    pub fn suggested(&self) -> Mark {
         if self.is_write() {
             return self.write_suggested();
         }
         match self.result().and_then(|r| r.comparison.as_ref()) {
-            Some(c) if !c.exact() => Grade::Nochmal,
-            _ => Grade::Gewusst,
+            Some(c) if !c.exact() => Mark::Open,
+            _ => Mark::Done,
         }
     }
 
-    /// Write task: gewusst when the output matches the reference (or there is none to check
-    /// against); nochmal when it differs or does not compile.
-    fn write_suggested(&self) -> Grade {
-        let Some(r) = self.result() else { return Grade::Gewusst };
-        let Some(run) = r.outcome.run.as_ref().filter(|_| r.outcome.compiled()) else { return Grade::Nochmal };
+    /// Write task: done when the output matches the reference (or there is none to check
+    /// against); open when it differs or does not compile.
+    fn write_suggested(&self) -> Mark {
+        let Some(r) = self.result() else { return Mark::Done };
+        let Some(run) = r.outcome.run.as_ref().filter(|_| r.outcome.compiled()) else { return Mark::Open };
         match write_task::check(self.reference().as_deref(), &run.stdout) {
-            write_task::Check::Differs { .. } => Grade::Nochmal,
-            _ => Grade::Gewusst,
+            write_task::Check::Differs { .. } => Mark::Open,
+            _ => Mark::Done,
         }
+    }
+
+    /// Does the result on screen match (the green "weiter")?
+    pub fn matched(&self) -> bool {
+        self.suggested() == Mark::Done
     }
 
     /// The next file of a multi-file example that has not run yet.
@@ -85,14 +90,36 @@ impl App {
         (1..n).map(|k| (self.file + k) % n).find(|&f| !self.results.contains_key(&e.files[f]))
     }
 
-    pub fn grade(&mut self, g: Grade) {
+    /// "weiter": the next file that has not run yet, else the example is recorded and the next
+    /// one comes.
+    pub fn weiter(&mut self) {
+        match self.next_unrun() {
+            Some(f) => self.select_file(f),
+            None => self.advance(),
+        }
+    }
+
+    /// Records the example (done or open, by the result) and goes to the next one.
+    pub fn advance(&mut self) {
         let Some(name) = self.current().map(|e| e.name.clone()) else { return };
         let card = self.state.cards.get(&name).cloned().unwrap_or_default();
-        self.state.cards.insert(name, schedule::grade(&card, g, self.today));
+        self.state.cards.insert(name, schedule::record(&card, self.suggested(), self.today));
         self.marker.graded += 1;
-        match schedule::next(&self.examples, &self.state.cards, self.today, Some(self.idx)) {
+        match schedule::next(&self.examples, &self.state.cards, Some(self.idx)) {
             Some(i) => self.goto(i),
             None => self.finish(),
         }
+    }
+
+    /// "nochmal" (predict tasks): back to the question of the same example, the prediction
+    /// cleared. The result stays until the new run replaces it.
+    pub fn nochmal(&mut self) {
+        if self.is_write() {
+            return;
+        }
+        self.input.clear();
+        self.phase = Phase::Predict;
+        // The output leaves the panel: show the task like a fresh visit (its end, the question).
+        self.reset_scroll();
     }
 }

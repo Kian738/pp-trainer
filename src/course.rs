@@ -324,8 +324,10 @@ pub fn meins_name(file: &str, taken: impl Fn(&str) -> bool) -> String {
 /// What the course header knows about the repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Repo {
-    /// New upstream commits (examples) waiting for Strg+G.
+    /// New upstream commits (examples) waiting to be pulled (menu `h` or a click on the notice).
     pub news: u32,
+    /// The upstream was asked and answered (`news` is a fact, not "unknown").
+    pub checked: bool,
     /// The last pull that git refused, in German; cleared by the next good pull.
     pub message: Option<String>,
     /// What the last good pull did, shown for the visit it happened in.

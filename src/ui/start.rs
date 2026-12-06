@@ -18,7 +18,7 @@ pub fn draw(f: &mut Frame, st: &Start) {
             Span::styled(" Enter", key),
             Span::raw(format!(": Kursrepo klonen nach {}", st.dir.display())),
         ]),
-        Line::from(vec![Span::styled(" Esc", key), Span::raw(": beenden")]),
+        Line::from(vec![Span::styled(" Strg+C", key), Span::raw(" beenden")]),
         Line::default(),
     ];
     match &st.stage {
@@ -58,7 +58,7 @@ mod tests {
         let s = text(&st);
         assert!(s.contains("Kein Kursordner gefunden."), "{s}");
         assert!(s.contains("Enter: Kursrepo klonen nach C:/Users/x/Programmierpraktikum"), "{s}");
-        assert!(s.contains("Esc: beenden"), "{s}");
+        assert!(s.contains("Strg+C beenden"), "{s}");
         assert!(s.contains("Aufruf: pp <Kursordner>"), "{s}");
     }
 

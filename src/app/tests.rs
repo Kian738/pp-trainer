@@ -3,6 +3,7 @@ use crate::catalog::fake::FakeSource;
 use crate::content::fake::MemContent;
 use crate::content::{Content, Figure};
 use crate::exec::Ran;
+use crate::schedule::Mark;
 use crate::session::fake::MemMarker;
 use crate::state::fake::MemStore;
 
@@ -70,7 +71,7 @@ fn starts_at_the_first_example_in_course_order() {
 }
 
 #[test]
-fn predict_run_compare_grade() {
+fn predict_run_compare_weiter() {
     let mut r = rig();
     r.app.goto(1);
     typed(&mut r.app, "b: 255");
@@ -80,29 +81,31 @@ fn predict_run_compare_grade() {
     let res = r.app.result().unwrap();
     assert_eq!(res.prediction, "b: 255");
     assert!(!res.comparison.as_ref().unwrap().exact());
-    assert_eq!(r.app.suggested(), Grade::Nochmal);
+    assert_eq!(r.app.suggested(), Mark::Open);
+    assert!(!r.app.matched());
     r.app.on_key(Key::Enter);
     let saved = r.store.saved.borrow().clone().unwrap();
     let card = &saved.cards["04.06i_integer_promotion"];
-    assert_eq!((card.last, card.due), (Some(Grade::Nochmal), Some(day(8))));
+    assert_eq!((card.last, card.seen), (Some(Mark::Open), Some(day(5))));
     assert_eq!(r.app.current().unwrap().name, "05.06m_ß", "moves on to the next new one");
     assert_eq!(r.marker.last.borrow().as_ref().unwrap().graded, 1);
 }
 
 #[test]
-fn just_thinking_suggests_gewusst() {
+fn just_thinking_is_done_on_weiter() {
     let mut r = rig();
     r.app.goto(1);
     run_with(&mut r.app, "b: 4294967295\n");
     assert_eq!(r.app.result().unwrap().comparison, None);
-    assert_eq!(r.app.suggested(), Grade::Gewusst);
+    assert_eq!(r.app.suggested(), Mark::Done);
+    assert!(r.app.matched());
     r.app.on_key(Key::Right);
     let saved = r.store.saved.borrow().clone().unwrap();
-    assert_eq!(saved.cards["04.06i_integer_promotion"].due, None);
+    assert_eq!(saved.cards["04.06i_integer_promotion"].last, Some(Mark::Done));
 }
 
 #[test]
-fn arrows_and_letters_grade_only_on_the_result() {
+fn arrows_and_letters_act_only_on_the_result() {
     let mut r = rig();
     r.app.goto(1);
     r.app.on_key(Key::Char('n'));
@@ -113,7 +116,7 @@ fn arrows_and_letters_grade_only_on_the_result() {
 }
 
 #[test]
-fn multi_file_enter_walks_the_files_before_grading() {
+fn multi_file_enter_walks_the_files_before_weiter() {
     let mut r = rig();
     run_with(&mut r.app, "");
     assert_eq!(r.app.file_name(), Some("p1.c"));
@@ -124,7 +127,7 @@ fn multi_file_enter_walks_the_files_before_grading() {
     r.app.on_key(Key::Tab);
     assert_eq!((r.app.file_name(), r.app.phase), (Some("p1.c"), Phase::Result), "Tab keeps results");
     r.app.on_key(Key::Enter);
-    assert_eq!(r.app.current().unwrap().name, "04.06i_integer_promotion", "all ran: Enter grades");
+    assert_eq!(r.app.current().unwrap().name, "04.06i_integer_promotion", "all ran: Enter is weiter");
 }
 
 #[test]
@@ -187,23 +190,65 @@ fn a_late_result_for_a_left_example_is_dropped() {
 }
 
 #[test]
-fn due_returns_come_first_on_start_and_all_done_shows_done() {
-    let store = MemStore::default();
-    {
-        let mut r = rig_with(store.clone(), day(1));
-        r.app.goto(1);
-        r.app.grade(Grade::Nochmal); // back on the 4th
-        r.app.goto(0);
-        r.app.grade(Grade::Gewusst);
-        r.app.goto(2);
-        r.app.grade(Grade::Gewusst);
-        assert_eq!(r.app.phase, Phase::Done, "the 04.06i return is not due yet");
-        r.app.on_key(Key::Quit);
-        assert!(!r.marker.last.borrow().as_ref().unwrap().active);
-    }
-    let r = rig_with(store, day(4));
+fn open_ones_come_back_after_the_new_ones_and_then_it_is_all_done() {
+    let mut r = rig();
+    r.app.goto(1);
+    typed(&mut r.app, "x");
+    run_with(&mut r.app, "b: 4294967295
+");
+    r.app.on_key(Key::Enter); // mismatch: open, on to the next new one
+    assert_eq!(r.app.current().unwrap().name, "05.06m_ß");
+    r.app.goto(0);
+    r.app.advance(); // done; 05.06m is still new
+    assert_eq!(r.app.current().unwrap().name, "05.06m_ß");
+    r.app.advance(); // done; nothing new is left, the open one returns
     assert_eq!(r.app.current().unwrap().name, "04.06i_integer_promotion");
-    assert_eq!(r.app.phase, Phase::Predict);
+    r.app.advance();
+    assert_eq!(r.app.phase, Phase::Done);
+    r.app.on_key(Key::Quit);
+    assert!(!r.marker.last.borrow().as_ref().unwrap().active);
+}
+
+#[test]
+fn nochmal_stays_on_the_example_and_clears_the_prediction() {
+    let mut r = rig();
+    r.app.goto(1);
+    typed(&mut r.app, "b: 255");
+    run_with(&mut r.app, "b: 4294967295
+");
+    r.app.on_key(Key::Left);
+    assert_eq!((r.app.phase, r.app.input.text.as_str()), (Phase::Predict, ""));
+    assert_eq!(r.app.current().unwrap().name, "04.06i_integer_promotion");
+    assert!(r.app.result().is_some(), "the result stays until the new run");
+    assert!(r.app.state.cards.is_empty(), "nochmal records nothing");
+    r.app.on_key(Key::Down);
+    r.app.on_key(Key::Down);
+    run_with(&mut r.app, "b: 4294967295
+");
+    r.app.on_key(Key::Down);
+    r.app.on_key(Key::Left);
+    assert_eq!((r.app.task_off, r.app.result_off), (None, 0), "nochmal shows the task like a fresh visit");
+    assert_eq!(r.marker.last.borrow().as_ref().unwrap().graded, 0);
+}
+
+#[test]
+fn enter_or_right_while_running_is_applied_with_the_result() {
+    let mut r = rig();
+    r.app.goto(1);
+    for key in [Key::Enter, Key::Right] {
+        r.app.goto(1);
+        let fx = no_prebuilds(r.app.on_key(Key::Enter));
+        let [Effect::Run(job)] = fx.as_slice() else { panic!("{fx:?}") };
+        let job = job.clone();
+        r.app.on_key(key);
+        r.app.on_key(Key::Left); // does nothing while it runs
+        assert_eq!(r.app.phase, Phase::Running);
+        assert_eq!(r.app.current().unwrap().name, "04.06i_integer_promotion", "not yet");
+        r.app.on_outcome(&job, ran("b: 4294967295
+"));
+        assert_eq!(r.app.current().unwrap().name, "05.06m_ß", "{key:?}: weiter came with the result");
+    }
+    assert_eq!(r.marker.last.borrow().as_ref().unwrap().graded, 2);
 }
 
 #[test]
@@ -217,22 +262,6 @@ fn resumes_the_example_he_left() {
     }
     let r = rig_with(store, day(1));
     assert_eq!(r.app.current().unwrap().name, "05.06m_ß");
-}
-
-#[test]
-fn help_closes_on_any_key_and_open_points_at_the_file() {
-    let mut r = rig();
-    r.app.on_key(Key::Help);
-    assert!(r.app.help);
-    r.app.on_key(Key::Char('x'));
-    assert!(!r.app.help);
-    assert_eq!(r.app.input.text, "", "the closing key is not typed");
-    // Regression (real run): Esc on the help overlay quit pp instead of closing it.
-    r.app.on_key(Key::Help);
-    assert!(r.app.on_key(Key::Quit).is_empty());
-    assert!(!r.app.help);
-    let fx = no_prebuilds(r.app.on_key(Key::Open));
-    assert!(matches!(&fx[..], [Effect::Edit { path, line: 1 }] if path.ends_with("04.05d_command_chaining/p1.c")));
 }
 
 #[test]
@@ -274,7 +303,7 @@ fn content_loads_on_start_and_on_page_down() {
 }
 
 #[test]
-fn f2_opens_the_figures_in_turn() {
+fn the_figure_action_opens_the_figures_in_turn() {
     let mut r = rig();
     assert_eq!(no_prebuilds(r.app.on_key(Key::Figure)), vec![], "no content, nothing to open");
     assert_eq!(r.app.content, None);
@@ -287,7 +316,7 @@ fn f2_opens_the_figures_in_turn() {
 }
 
 #[test]
-fn f2_without_figures_does_nothing() {
+fn the_figure_action_without_figures_does_nothing() {
     let mut r = rig();
     r.content.put("04.05d_command_chaining", "c", script(&[]));
     r.app.goto(0);
@@ -324,19 +353,19 @@ fn tab_prebuilds_the_other_file_and_enter_does_not() {
 }
 
 #[test]
-fn grading_moves_on_and_prebuilds_what_comes_after() {
+fn weiter_moves_on_and_prebuilds_what_comes_after() {
     let mut r = rig();
     r.app.goto(0);
     run_with(&mut r.app, "");
     r.app.take_prebuilds();
-    let fx = r.app.on_key(Key::Char('g'));
+    let fx = r.app.on_key(Key::Enter);
     assert!(!prebuilds(&fx).is_empty(), "{fx:?}");
 }
 
-/// Regression (E2E): 30 quick Enter/grade cycles ended at 27/30. A grade key that arrives
+/// Regression (E2E): 30 quick Enter/weiter cycles ended at 27/30. A weiter key that arrives
 /// before the worker answered was typed into the field or lost.
 #[test]
-fn quick_cycles_do_not_lose_grades() {
+fn quick_cycles_do_not_lose_weiters() {
     let names: Vec<String> = (1..=30).map(|i| format!("04.{i:02}a_x")).collect();
     let files: Vec<(&str, &str, &str)> = names.iter().map(|n| (n.as_str(), "p.c", "int main(void){return 1;}")).collect();
     let src = FakeSource::with(&files);
@@ -348,5 +377,5 @@ fn quick_cycles_do_not_lose_grades() {
         app.on_key(Key::Right); // pressed before the answer is back
         app.on_outcome(&job, ran("x\n"));
     }
-    assert_eq!(app.state.cards.len(), 30, "every example was graded once");
+    assert_eq!(app.state.cards.len(), 30, "every example was recorded once");
 }

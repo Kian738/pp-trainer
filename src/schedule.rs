@@ -1,76 +1,72 @@
-//! When an example comes back. Same rule as the "Nochmal" line in the study planner:
-//! `nochmal` brings it back after 3 days; `nochmal` again on that return moves it one round on
-//! (10, then 30 days); `gewusst` ends it.
+//! What the trainer remembers: an example is new, open (he moved on from a wrong result) or
+//! done (he moved on from a right one). No days and no returns: the next example is the next new
+//! one, then the next open one, like Rustlings.
 
 use crate::catalog::Example;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const RETURN_DAYS: [i64; 3] = [3, 10, 30];
-
+/// How the last visit ended. Old state files wrote `gewusst` / `nochmal`; both still load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Grade {
-    Gewusst,
-    Nochmal,
+pub enum Mark {
+    #[serde(alias = "gewusst")]
+    Done,
+    #[serde(alias = "nochmal")]
+    Open,
 }
 
-/// What the trainer remembers about one example folder.
+/// What the trainer remembers about one example folder. Old files also carry `round` and `due`;
+/// serde ignores them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
-    /// First day he graded it.
+    /// First day he moved on from it.
     pub seen: Option<NaiveDate>,
-    pub last: Option<Grade>,
-    /// Index into [`RETURN_DAYS`] of the current return.
-    pub round: usize,
-    /// When it comes back; `None` once it is known.
-    pub due: Option<NaiveDate>,
+    pub last: Option<Mark>,
 }
 
 impl Card {
-    pub fn is_due(&self, today: NaiveDate) -> bool {
-        self.due.is_some_and(|d| d <= today)
+    pub fn is_new(&self) -> bool {
+        self.seen.is_none()
+    }
+
+    /// Moved on from it with a result that did not match.
+    pub fn is_open(&self) -> bool {
+        !self.is_new() && self.last == Some(Mark::Open)
     }
 }
 
-/// The card after he pressed `g`.
-pub fn grade(card: &Card, g: Grade, today: NaiveDate) -> Card {
-    let seen = card.seen.or(Some(today));
-    match g {
-        Grade::Gewusst => Card { seen, last: Some(g), round: card.round, due: None },
-        Grade::Nochmal => {
-            // A return that came up moves one round on; a fresh answer starts at round 0.
-            let round = if card.is_due(today) { (card.round + 1).min(RETURN_DAYS.len() - 1) } else { 0 };
-            Card { seen, last: Some(g), round, due: Some(today + chrono::Days::new(RETURN_DAYS[round] as u64)) }
-        }
+/// The card after he moved on with `mark`.
+pub fn record(card: &Card, mark: Mark, today: NaiveDate) -> Card {
+    Card { seen: card.seen.or(Some(today)), last: Some(mark) }
+}
+
+/// "neu", "offen" or "erledigt": the same words in the header and in the list.
+pub fn state_word(card: Option<&Card>) -> &'static str {
+    match card {
+        None => "neu",
+        Some(c) if c.is_new() => "neu",
+        Some(c) if c.is_open() => "offen",
+        Some(_) => "erledigt",
     }
 }
 
 pub type Cards = BTreeMap<String, Card>;
 
-/// The next example to show: returns that are due (oldest first, then course order),
-/// otherwise the first new one after `from` in course order, wrapping around.
-/// `None` when everything is graded and nothing is due.
-pub fn next(examples: &[Example], cards: &Cards, today: NaiveDate, from: Option<usize>) -> Option<usize> {
-    let card = |i: usize| cards.get(&examples[i].name);
-    let due = (0..examples.len())
-        .filter(|&i| card(i).is_some_and(|c| c.is_due(today)))
-        .min_by_key(|&i| (card(i).and_then(|c| c.due), i));
-    if due.is_some() {
-        return due;
-    }
+/// The next example to show: the first new one after `from` in course order (wrapping), else
+/// the first open one after `from` (wrapping). `None` when everything is done.
+pub fn next(examples: &[Example], cards: &Cards, from: Option<usize>) -> Option<usize> {
     let n = examples.len();
     let start = from.map_or(0, |f| f + 1);
-    (0..n).map(|k| (start + k) % n).find(|&i| card(i).is_none_or(|c| c.seen.is_none()))
+    let card = |i: usize| cards.get(&examples[i].name);
+    let order = || (0..n).map(move |k| (start + k) % n);
+    order()
+        .find(|&i| card(i).is_none_or(Card::is_new))
+        .or_else(|| order().find(|&i| card(i).is_some_and(Card::is_open)))
 }
 
-/// The earliest future return, for the "alles durch" screen.
-pub fn next_return<'a>(examples: &'a [Example], cards: &Cards) -> Option<(&'a Example, NaiveDate)> {
-    examples.iter().filter_map(|e| Some((e, cards.get(&e.name)?.due?))).min_by_key(|(_, d)| *d)
-}
-
-/// Per chapter: `(chapter, graded at least once, total)`, in course order.
+/// Per chapter: `(chapter, moved on from at least once, total)`, in course order.
 pub fn progress(examples: &[Example], cards: &Cards) -> Vec<(u32, usize, usize)> {
     let mut out: Vec<(u32, usize, usize)> = Vec::new();
     for e in examples {
@@ -107,62 +103,64 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn nochmal_comes_back_after_3_10_30() {
-        let c = grade(&Card::default(), Grade::Nochmal, day(1));
-        assert_eq!((c.round, c.due), (0, Some(day(4))));
-        let c = grade(&c, Grade::Nochmal, day(4));
-        assert_eq!((c.round, c.due), (1, Some(day(14))));
-        let c = grade(&c, Grade::Nochmal, day(14));
-        assert_eq!((c.round, c.due), (2, Some(NaiveDate::from_ymd_opt(2027, 1, 13).unwrap())));
-        let c = grade(&c, Grade::Nochmal, NaiveDate::from_ymd_opt(2027, 1, 13).unwrap());
-        assert_eq!(c.round, 2, "stays at 30 days");
-        assert_eq!(c.seen, Some(day(1)), "first day stays");
+    fn rec(mark: Mark) -> Card {
+        record(&Card::default(), mark, day(1))
     }
 
     #[test]
-    fn gewusst_ends_it() {
-        let c = grade(&Card::default(), Grade::Nochmal, day(1));
-        let c = grade(&c, Grade::Gewusst, day(4));
-        assert_eq!((c.due, c.last), (None, Some(Grade::Gewusst)));
-        assert!(!c.is_due(day(31)));
+    fn recording_keeps_the_first_day_and_the_last_mark() {
+        let c = record(&rec(Mark::Open), Mark::Done, day(9));
+        assert_eq!((c.seen, c.last), (Some(day(1)), Some(Mark::Done)));
+        assert!(!c.is_open() && !c.is_new());
+        assert!(rec(Mark::Open).is_open());
     }
 
     #[test]
-    fn nochmal_before_the_return_starts_over() {
-        let c = grade(&Card::default(), Grade::Nochmal, day(1));
-        let c = grade(&c, Grade::Nochmal, day(4));
-        let c = grade(&c, Grade::Nochmal, day(5)); // browsed back to it early
-        assert_eq!((c.round, c.due), (0, Some(day(8))));
+    fn state_words() {
+        assert_eq!(state_word(None), "neu");
+        assert_eq!(state_word(Some(&Card::default())), "neu");
+        assert_eq!(state_word(Some(&rec(Mark::Open))), "offen");
+        assert_eq!(state_word(Some(&rec(Mark::Done))), "erledigt");
     }
 
     #[test]
-    fn due_returns_come_before_new_ones() {
+    fn new_ones_come_first_then_open_ones_then_nothing() {
         let e = ex(&["04.01a", "04.01b", "04.01c", "05.01a"]);
         let mut cards = Cards::new();
-        assert_eq!(next(&e, &cards, day(1), None), Some(0));
-        cards.insert("04.01a".into(), grade(&Card::default(), Grade::Gewusst, day(1)));
-        cards.insert("04.01b".into(), grade(&Card::default(), Grade::Nochmal, day(1)));
-        assert_eq!(next(&e, &cards, day(1), Some(1)), Some(2), "next new after current");
-        assert_eq!(next(&e, &cards, day(4), Some(2)), Some(1), "due return first");
+        assert_eq!(next(&e, &cards, None), Some(0));
+        cards.insert("04.01a".into(), rec(Mark::Open));
+        cards.insert("04.01b".into(), rec(Mark::Done));
+        assert_eq!(next(&e, &cards, Some(1)), Some(2), "next new after the current one");
+        assert_eq!(next(&e, &cards, Some(3)), Some(2), "wraps to an earlier new one");
+        cards.insert("04.01c".into(), rec(Mark::Done));
+        cards.insert("05.01a".into(), rec(Mark::Open));
+        assert_eq!(next(&e, &cards, Some(1)), Some(3), "no new left: the next open one after the current");
+        assert_eq!(next(&e, &cards, Some(3)), Some(0), "open ones wrap");
+        cards.insert("04.01a".into(), rec(Mark::Done));
+        cards.insert("05.01a".into(), rec(Mark::Done));
+        assert_eq!(next(&e, &cards, Some(0)), None);
     }
 
     #[test]
-    fn new_ones_wrap_and_finish() {
-        let e = ex(&["04.01a", "04.01b"]);
-        let mut cards = Cards::new();
-        cards.insert("04.01b".into(), grade(&Card::default(), Grade::Gewusst, day(1)));
-        assert_eq!(next(&e, &cards, day(1), Some(1)), Some(0), "wraps to an earlier new one");
-        cards.insert("04.01a".into(), grade(&Card::default(), Grade::Nochmal, day(1)));
-        assert_eq!(next(&e, &cards, day(2), Some(0)), None);
-        assert_eq!(next_return(&e, &cards).map(|(x, d)| (x.name.as_str(), d)), Some(("04.01a", day(4))));
+    fn an_empty_course_has_no_next() {
+        assert_eq!(next(&[], &Cards::new(), None), None);
+    }
+
+    #[test]
+    fn old_state_with_rounds_and_due_dates_still_loads() {
+        let old = r#"{"a":{"seen":"2026-12-01","last":"nochmal","round":1,"due":"2026-12-11"},
+                      "b":{"seen":"2026-12-02","last":"gewusst","round":0,"due":null}}"#;
+        let cards: Cards = serde_json::from_str(old).unwrap();
+        assert_eq!(state_word(cards.get("a")), "offen");
+        assert_eq!(state_word(cards.get("b")), "erledigt");
+        assert!(serde_json::to_string(&cards).unwrap().contains(r#""last":"open""#));
     }
 
     #[test]
     fn progress_per_chapter() {
         let e = ex(&["04.01a", "04.01b", "05.01a"]);
         let mut cards = Cards::new();
-        cards.insert("04.01b".into(), grade(&Card::default(), Grade::Nochmal, day(1)));
+        cards.insert("04.01b".into(), rec(Mark::Open));
         assert_eq!(progress(&e, &cards), [(4, 1, 2), (5, 0, 1)]);
     }
 }

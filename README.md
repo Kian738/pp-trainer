@@ -18,49 +18,51 @@ Examples come in course order (`04.05a_…`, `04.05b_…`, natural sort). After 
 new folders appear by themselves. Folders without a `.c` file are skipped; folders with
 several files (`04.05d_command_chaining`) are walked file by file with Tab.
 
+pp works like Rustlings: it stays on a finished example until you press *weiter*; saving a
+file only runs it again. There are no grades and no return days. *weiter* records the example
+by itself: *erledigt* when the result matched (your prediction was exact, or the written
+output equals the reference, or there was nothing to check), else *offen*. Order: new
+examples in course order, then the open ones; then "Alles durch".
+
 | Key | What it does |
 | --- | --- |
 | type | the prediction (optional: thinking is enough) |
-| Enter | compile and run · next file · take the suggested grade |
-| Enter on a write task | open the editor at the line to write (*Schreiben*); saving runs it and checks against the `// soll:` output |
-| ← / n | nochmal: comes back after 3 days, then 10, then 30 |
-| → / g | gewusst: done |
+| Enter | compile and run; on the result: *weiter* |
+| → | *weiter* (on the result); in a write task, run the file as it is without a save |
+| ← | *nochmal* (on a predict result): same example, new prediction |
+| Enter on a write task | open the editor at the line to write (*Schreiben*); saving runs it and checks against the `// soll:` output; the result stays until *weiter* |
+| Tab / Umschalt+Tab | next / previous file in the folder |
 | Bild↑ / Bild↓ | previous / next example |
-| Strg+L (or `l` on the result) | list of all examples: ↑ ↓ PgUp PgDn Home End, Enter goes, Esc closes |
-| F9 (Strg+G outside VS Code) | pull the new examples of the course repo (`git pull --ff-only`, shown in the header when there are some) |
-| Tab | next file in the folder |
 | ↑ ↓ / wheel | scroll the task (wheel: the pane under the pointer) |
 | Umschalt+↑ ↓, Bild↑ ↓ on result | scroll the result |
 | Alt+↑ ↓ | scroll the code |
-| Strg+← →, Alt+← → | move by word in the field |
-| F4 (Strg+E outside VS Code) | open the file in the editor; click the path in the header does it too |
-| Strg+R (write tasks, *von vorn*) | put the file back to the course version; his text is kept, Strg+Z takes it back |
+| Strg+L | list of all examples (*neu*, *offen*, *erledigt*): ↑ ↓ PgUp PgDn Home End, Enter goes |
+| Strg+R (write tasks) | *von vorn*: put the file back to the course version; his text is kept |
 | Strg+Z | take back the last *von vorn* (only on that visit) |
-| Enter on a gap exercise | open the editor at the gap's line |
-| F2 / Umschalt+F2 | open the figure externally / inline figures on or off |
+| Strg+← →, Alt+← → | move by word in the field |
 | Strg+Backspace, Strg+W, Strg+U | delete word / clear the field |
-| F8 (F1 outside VS Code) | key help |
-| Esc | quit (everything is saved) |
+| Esc | closes the list or the menu; with none open it opens the **menu** |
+| Strg+C | quit at once (everything is saved) |
+
+The menu (Esc) holds everything rare, as a letter or a click: `l` list, `e` open the file in
+VS Code, `b` / `a` open / next figure, `h` pull the new examples of the course repo
+(`git pull --ff-only`, with `· 3 neue` / `· keine neuen`), `r` von vorn, `z` zurückholen, `q`
+quit. Letters work only inside the menu, so typing a prediction never triggers anything. pp has
+no F-key and no Ctrl+E / Ctrl+G binding: VS Code's terminal swallows several of them (its
+`commandsToSkipShell` list), other terminals swallow others, and Esc always arrives.
 
 Saving a `.c` file in VS Code reruns it at once (and jumps to that example).
 
-Keys that VS Code's terminal does not pass to programs (its `commandsToSkipShell` list, checked
-against the VS Code source): Ctrl+E (quick open), Ctrl+G (go to recent directory), F1 (command
-palette), F3 and Ctrl+F (find). pp therefore uses F4 for the editor, F9 for the pull and F8 for the
-help; Ctrl+E, Ctrl+G and F1 still work in other terminals. Ctrl+R and Ctrl+Z reach pp unless VS
-Code's accessibility mode is on (then Ctrl+R means "run recent command"). Ctrl+L, Ctrl+U, F2,
-Shift+F2, PgUp and PgDn pass. Alt+arrows are taken only in a split terminal. F8 and F9 are on no
-skip list entry that was found; not proven by running VS Code.
-
-Mouse: hovering a footer action underlines it, a click does what its key does. A click on the
-file path opens the editor, a click on "Kursrepo: neue Beispiele" pulls. In the list, hover
-moves the cursor and a click opens the example; a click outside the list or the F1 box closes it.
+Mouse: every footer action and every menu row is a button (hover draws it reversed, a click
+does what its key does). A click on the file path opens the editor, a click on "Kursrepo: neue
+Beispiele" pulls. In the list, hover moves the cursor and a click opens the example; a click
+outside the list or the menu closes it.
 
 Compiler: `gcc -std=c2x -Wall -Wextra -Wpedantic -g -O0`, the same flags as the
 course's `.vscode/run-c.ps1`. Programs are stopped after 5 s.
 
 Figures are drawn inline in terminals with Sixel, Kitty or iTerm2 graphics (Windows
-Terminal 1.22+); elsewhere a line points to F2. Mouse capture is on, so selecting text
+Terminal 1.22+); elsewhere a line points to the menu (Esc, `b`). Mouse capture is on, so selecting text
 needs Shift+drag.
 
 Environment: `PP_CC` (compiler, default gcc), `PP_CONTENT` (content folder, tried first),
@@ -73,14 +75,14 @@ still with `NO_COLOR` or `TERM=dumb`).
 Nothing is written into the course repo. Everything lives in `%USERPROFILE%\.pp-trainer`
 (override with `PP_TRAINER_HOME`):
 
-- `state.json` — cards (grade, next return), the last example and course folder.
+- `state.json` — cards (seen, last result: done or open), the last example and course folder. Old files with `round` and `due` still load.
 - `build/` — the compiled programs.
 - `backup/<example>/<file>.<unix time>` (`-2`, `-3` … within one second) — the text of a write task before *von vorn* (Strg+R).
 - `session.json` — the session marker below.
 
 ## Session marker (for a companion app)
 
-`session.json` is rewritten on start, on every run and grade, and on quit:
+`session.json` is rewritten on start, on every run and *weiter*, and on quit:
 
 ```json
 {
@@ -105,7 +107,7 @@ they are kept out of git (`/content` is in `.gitignore`). One file per example,
 `<example folder>.json` (fields: `label`, `section`, `page`, `task`, `expected`, `explain`,
 `figures`; every field is optional), plus the figure PNGs next to it. pp looks in
 `%USERPROFILE%\.pp-trainer\content` first, then in `content/` of the repo. An example without
-content looks as before. F2 opens the example's figure in the default image viewer.
+content looks as before. The menu's `b` opens the example's figure in the default image viewer.
 
 ## Development
 

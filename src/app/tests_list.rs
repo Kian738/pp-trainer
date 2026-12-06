@@ -2,7 +2,7 @@
 
 use super::tests::*;
 use super::*;
-use crate::course::{Repo, RepoMsg};
+use crate::course::RepoMsg;
 
 /// Index of `05.06m_ß`, the one write task in the rig.
 const WRITE: usize = 2;
@@ -78,17 +78,17 @@ fn ctrl_l_opens_the_list_on_the_current_example_and_enter_goes() {
 }
 
 #[test]
-fn esc_closes_the_list_and_does_not_quit() {
+fn esc_closes_the_list_and_does_not_open_the_menu() {
     let mut r = rig();
     r.app.on_key(Key::List);
-    let fx = r.app.on_key(Key::Quit);
+    let fx = r.app.on_key(Key::Menu);
     assert!(!fx.contains(&Effect::Quit));
-    assert!(r.app.list.is_none());
+    assert!(r.app.list.is_none() && !r.app.menu);
     assert_eq!(r.app.idx, 0, "the example stays");
 }
 
 #[test]
-fn ctrl_g_asks_for_a_pull_and_results_arrive_in_the_header_state() {
+fn a_pull_request_asks_for_a_pull_and_results_arrive_in_the_header_state() {
     let mut r = rig();
     assert!(r.app.on_key(Key::Pull).contains(&Effect::Pull));
     r.app.on_repo(RepoMsg::News(Some(2)));
@@ -100,5 +100,21 @@ fn ctrl_g_asks_for_a_pull_and_results_arrive_in_the_header_state() {
     assert!(r.app.repo.done.is_some(), "the visit says what was pulled");
     assert_eq!((r.app.repo.news, r.app.repo.message.clone()), (0, None), "the news notice is gone");
     r.app.goto(0);
-    assert_eq!(r.app.repo, Repo::default(), "the next visit is quiet again");
+    let repo = &r.app.repo;
+    assert_eq!((repo.news, repo.message.as_ref(), repo.done.as_ref()), (0, None, None), "the next visit is quiet again");
+}
+
+#[test]
+fn right_runs_a_write_task_as_it_is_without_a_save() {
+    let mut r = rig();
+    r.app.goto(WRITE);
+    r.app.take_effects();
+    let fx = r.app.on_key(Key::Right);
+    assert!(fx.iter().any(|e| matches!(e, Effect::Run(_))), "{fx:?}");
+    assert_eq!(r.app.phase, Phase::Running);
+    assert!(r.app.notice.is_none(), "no \"gespeichert\": nothing was saved");
+    r.app.goto(PREDICT);
+    r.app.take_effects();
+    let fx = r.app.on_key(Key::Right);
+    assert!(!fx.iter().any(|e| matches!(e, Effect::Run(_))), "in a prediction → moves the text cursor");
 }

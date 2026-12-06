@@ -17,9 +17,13 @@ impl App {
     pub fn on_repo(&mut self, msg: crate::course::RepoMsg) {
         use crate::course::RepoMsg;
         match msg {
-            RepoMsg::News(n) => self.repo.news = n.unwrap_or(0),
+            RepoMsg::News(n) => {
+                self.repo.news = n.unwrap_or(0);
+                self.repo.checked = n.is_some();
+            }
             RepoMsg::Pulled(Ok(report)) => {
                 self.repo.news = 0;
+                self.repo.checked = true;
                 self.repo.message = None;
                 self.rescan();
                 // After the rescan: a jump to another example would clear it again.
@@ -84,7 +88,7 @@ impl App {
                 self.load_content();
             }
             None if self.phase == Phase::Done => {
-                if let Some(i) = schedule::next(&self.examples, &self.state.cards, self.today, None) {
+                if let Some(i) = schedule::next(&self.examples, &self.state.cards, None) {
                     self.goto(i);
                 }
             }

@@ -1,10 +1,10 @@
 //! Drawing. Named terminal colours only, so light and dark terminal themes both work.
 
 mod code;
-mod help;
 mod inline;
 mod list;
 mod measure;
+mod menu;
 mod panel;
 mod result;
 pub mod start;
@@ -14,9 +14,8 @@ mod wrap;
 use crate::app::{App, Hover, Key, Phase};
 use crate::editor;
 use crate::figures::Gallery;
-use crate::schedule::{self, Grade};
+use crate::schedule;
 use crate::write_task;
-use chrono::NaiveDate;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -34,8 +33,10 @@ pub struct Hits {
     pub list: Rect,
     /// The rows of the open list (row index in the overlay): hover moves the cursor, a click opens.
     pub rows: Vec<(Rect, usize)>,
-    /// The F1 box while it is open: a click outside it closes it.
-    pub help: Rect,
+    /// The Esc menu's box while it is open: a click outside it closes it.
+    pub menu: Rect,
+    /// The action rows of the open menu; a click does the row's action.
+    pub menu_rows: Vec<(Rect, Key)>,
     /// The two columns where code and task meet (empty when they are stacked).
     pub divider: Rect,
     /// The automatic code width for this example, the detent the divider snaps to.
@@ -47,11 +48,14 @@ fn inside(r: Rect, x: u16, y: u16) -> bool {
 }
 
 impl Hits {
-    /// What the pointer at (x, y) is on. While the F1 box or the list is open only those count:
+    /// What the pointer at (x, y) is on. While the menu or the list is open only those count:
     /// outside the box is `Outside` (a click closes it), inside it nothing but the rows.
     pub fn spot(&self, x: u16, y: u16) -> Option<Hover> {
-        if self.help.width > 0 {
-            return (!inside(self.help, x, y)).then_some(Hover::Outside);
+        if self.menu.width > 0 {
+            if let Some((_, k)) = self.menu_rows.iter().find(|(r, _)| inside(*r, x, y)) {
+                return Some(Hover::Key(*k));
+            }
+            return (!inside(self.menu, x, y)).then_some(Hover::Outside);
         }
         if self.list.width > 0 {
             if let Some((_, row)) = self.rows.iter().find(|(r, _)| inside(*r, x, y)) {
@@ -172,8 +176,8 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         hits.code = Rect::default();
         hits.panel = Rect::default();
     }
-    if app.help {
-        hits.help = help::draw(f, area);
+    if app.menu {
+        menu::draw(f, app, area, &mut hits);
     }
     hits
 }
@@ -257,7 +261,7 @@ fn title_line(app: &App) -> (Line<'static>, Vec<Region>) {
     header(app, p)
 }
 
-/// Quiet while nothing is wrong: "neue Beispiele" until Strg+G pulls them (a click pulls too);
+/// Quiet while nothing is wrong: "neue Beispiele" until a click (or the menu) pulls them;
 /// a refused pull in yellow.
 fn repo_spans(app: &App) -> Vec<(Span<'static>, Option<Key>)> {
     if let Some(m) = &app.repo.message {
@@ -265,7 +269,7 @@ fn repo_spans(app: &App) -> Vec<(Span<'static>, Option<Key>)> {
     } else if let Some(done) = &app.repo.done {
         vec![(Span::styled(format!("   {done}"), Style::default().fg(Color::Green)), None)]
     } else if app.repo.news > 0 {
-        vec![(Span::styled(format!("   Kursrepo: neue Beispiele · {} holt", crate::keys::PULL_KEY), dim()), Some(Key::Pull))]
+        vec![(Span::styled("   Kursrepo: neue Beispiele · klicken zum Holen", dim()), Some(Key::Pull))]
     } else {
         vec![]
     }
@@ -278,28 +282,10 @@ fn done_line(app: &App) -> (Line<'static>, Vec<Region>) {
     header(app, p)
 }
 
-/// "neu", "Wiederholung", "kommt in 3 Tagen wieder", "gewusst".
+/// "neu", "offen" or "erledigt".
 fn status(app: &App) -> Option<String> {
     let e = app.current()?;
-    let card = app.state.cards.get(&e.name);
-    Some(match card {
-        None => "neu".into(),
-        Some(c) if c.seen.is_none() => "neu".into(),
-        Some(c) if c.is_due(app.today) => "Wiederholung".into(),
-        Some(c) => match c.due {
-            Some(d) => format!("kommt {} wieder", relative(app.today, d)),
-            None => "gewusst".into(),
-        },
-    })
-}
-
-/// "heute", "morgen", "in 3 Tagen".
-pub fn relative(today: NaiveDate, day: NaiveDate) -> String {
-    match (day - today).num_days() {
-        ..=0 => "heute".into(),
-        1 => "morgen".into(),
-        n => format!("in {n} Tagen"),
-    }
+    Some(schedule::state_word(app.state.cards.get(&e.name)).into())
 }
 
 fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
@@ -315,6 +301,10 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         };
         let line = Line::from(spans);
         let w = line.width() as u16;
+        // A passing hint (no key) is shown whole or not at all: never cut by "Esc Menü".
+        if k.is_none() && x + w > area.right().saturating_sub(14) {
+            return;
+        }
         let r = Rect { x, y: area.y, width: w.min(area.right().saturating_sub(x)), height: 1 };
         f.render_widget(Paragraph::new(line), r);
         if let Some(k) = k {
@@ -322,58 +312,54 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         }
         x += w + 3;
     };
-    let enter = |text: String| vec![Span::styled("Enter", key), Span::raw(format!(": {text}"))];
-    let open = || vec![Span::styled("F4", key), Span::raw(": im Editor öffnen")];
+    // One format for every button: the key in the accent colour, then what it does.
+    let enter = |text: String| vec![Span::styled("Enter", key), Span::raw(format!(" {text}"))];
+    // While the list or the menu is open, the footer would describe the screen underneath:
+    // only the way out is shown.
+    let overlay = app.list.is_some() || app.menu;
     match app.phase {
-        Phase::Predict if app.enter_edits() => put(f, enter("im Editor öffnen".into()), Some(Key::Enter), hits),
+        _ if overlay => {}
+        Phase::Predict if app.enter_edits() => {
+            put(f, enter("im Editor öffnen".into()), Some(Key::Enter), hits);
+            // Saving runs it; this runs the file as it is, without a change.
+            put(f, vec![Span::styled("→", key), Span::raw(" ausführen")], Some(Key::Right), hits);
+        }
         Phase::Predict => put(f, enter("ausführen".into()), Some(Key::Enter), hits),
         Phase::Running => put(f, vec![Span::styled("läuft …", dim())], None, hits),
         Phase::Result => {
-            // The same three things in the same places, whatever the result says.
-            put(f, vec![Span::styled("← nochmal", key)], Some(Key::Left), hits);
-            put(f, vec![Span::styled("gewusst →", key)], Some(Key::Right), hits);
-            let next = app.next_unrun().and_then(|i| app.current().map(|e| e.files[i].clone()));
-            let last = next.is_none();
-            let what = match next {
-                Some(file) => format!("weiter mit {file}"),
-                None => match app.suggested() {
-                    Grade::Nochmal => "nochmal".into(),
-                    Grade::Gewusst => "gewusst".into(),
-                },
-            };
-            // The suggested "gewusst" is green, like the stimmt verdict.
-            let mut spans = enter(what);
-            if last && app.suggested() == Grade::Gewusst {
-                spans[1] = Span::styled(spans[1].content.to_string(), Style::default().fg(Color::Green));
+            // One button per action; the same in the same places, whatever the result says.
+            if !app.is_write() {
+                put(f, vec![Span::styled("←", key), Span::raw(" nochmal")], Some(Key::Left), hits);
             }
-            put(f, spans, Some(Key::Enter), hits);
+            let label = match app.next_unrun().and_then(|i| app.current().map(|e| e.files[i].clone())) {
+                Some(file) => format!(" weiter mit {file}"),
+                None => " weiter".into(),
+            };
+            // Green when the result matched, like the stimmt verdict.
+            let word = if app.matched() { Style::default().fg(Color::Green) } else { Style::default() };
+            put(f, vec![Span::styled("Enter", key), Span::styled(label, word)], Some(Key::Enter), hits);
         }
-        Phase::Done => put(f, vec![Span::styled("Esc", key), Span::raw("  beenden")], Some(Key::Quit), hits),
+        Phase::Done => put(f, vec![Span::styled("Strg+C", key), Span::raw(" beenden")], Some(Key::Quit), hits),
     }
-    if matches!(app.phase, Phase::Predict | Phase::Result) {
-        if !app.is_write() {
-            put(f, open(), Some(Key::Open), hits);
-        }
-        if app.restart_offered() {
-            put(f, vec![Span::styled("Strg+R", key), Span::raw(" von vorn")], Some(Key::Restart), hits);
-        }
+    if app.restart_offered() && !overlay {
+        put(f, vec![Span::styled("Strg+R", key), Span::raw(" von vorn")], Some(Key::Restart), hits);
     }
     // After "von vorn": the way back, for this visit.
-    if app.restored.is_some() {
+    if app.restored.is_some() && !overlay {
         put(f, vec![Span::styled("zurückgesetzt · ", dim()), Span::styled("Strg+Z", key), Span::styled(" holt zurück", dim())], Some(Key::Undo), hits);
     }
-    // The list key is shown when the footer has room for it beside the F1 hint.
-    if area.width >= 90 && app.list.is_none() {
+    // The list key is shown when the footer has room for it beside the menu hint.
+    if area.width >= 90 && !overlay {
         put(f, vec![Span::styled("Strg+L", key), Span::raw(" Liste")], Some(Key::List), hits);
     }
     if let Some(h) = &app.hint {
         put(f, vec![Span::styled(h.clone(), dim())], None, hits);
     }
-    let hint = Line::from(Span::styled(format!("{} Hilfe ", crate::keys::HELP_KEY), dim())).right_aligned();
-    let hint_area = Rect { x: area.right().saturating_sub(10), width: 10.min(area.width), ..area };
-    // The right-hand "F1 Hilfe" wins over a hint that would run into it.
+    let hint = Line::from(Span::styled(if overlay { "Esc schließt " } else { "Esc Menü " }, dim())).right_aligned();
+    let hint_area = Rect { x: area.right().saturating_sub(14), width: 14.min(area.width), ..area };
+    // The right-hand "Esc Menü" wins over a hint that would run into it.
     f.render_widget(Clear, hint_area);
-    let hint_style = if app.hover == Some(Hover::Key(Key::Help)) { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default() };
+    let hint_style = if app.hover == Some(Hover::Key(Key::Menu)) { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default() };
     f.render_widget(Paragraph::new(hint).style(hint_style), hint_area);
     // The hint covers the right end of the footer: earlier buttons must not claim those cells.
     hits.buttons.retain_mut(|(r, _)| {
@@ -382,12 +368,14 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         }
         r.width > 0
     });
-    hits.buttons.push((hint_area, Key::Help));
+    hits.buttons.push((hint_area, Key::Menu));
 }
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_list;
+#[cfg(test)]
+mod tests_menu;
 #[cfg(test)]
 mod tests_mouse;
