@@ -9,7 +9,7 @@ mod menu;
 mod panel;
 mod reader;
 mod sections;
-mod result;
+pub(crate) mod result;
 pub mod start;
 mod task;
 mod wrap;
@@ -398,7 +398,13 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
             };
             // Green when the result matched, like the stimmt verdict.
             let word = if app.matched() { Style::default().fg(Color::Green) } else { Style::default() };
-            put(f, vec![Span::styled("Enter", key), Span::styled(label, word)], Some(Key::Enter), hits);
+            // A build that did not compile: Enter goes to the error, → moves on.
+            if let Some(line) = app.first_error_line() {
+                put(f, vec![Span::styled("Enter", key), Span::raw(format!(" Zeile {line} öffnen"))], Some(Key::Enter), hits);
+                put(f, vec![Span::styled("→", key), Span::raw(" weiter")], Some(Key::Right), hits);
+            } else {
+                put(f, vec![Span::styled("Enter", key), Span::styled(label, word)], Some(Key::Enter), hits);
+            }
         }
         Phase::Done => put(f, vec![Span::styled("Strg+C", key), Span::raw(" beenden")], Some(Key::Quit), hits),
     }
@@ -440,6 +446,12 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
 mod tests;
 #[cfg(test)]
 mod tests_reader;
+#[cfg(test)]
+mod tests_diff;
+#[cfg(test)]
+mod tests_goto;
+#[cfg(test)]
+mod tests_tip;
 #[cfg(test)]
 mod tests_list;
 #[cfg(test)]

@@ -72,7 +72,9 @@ impl App {
                         self.open_reader(Some(line));
                         vec![]
                     }
+                    Some(Action::Goto { line, .. }) => self.edit_at(line),
                     Some(Action::Fig(_)) => self.on_key(Key::OpenFigure),
+                    Some(Action::Tip) => self.on_key(Key::Tip),
                     None => vec![],
                 }
             }

@@ -12,6 +12,7 @@ impl App {
     pub(super) fn handle_key(&mut self, key: Key) -> Vec<Effect> {
         self.notice = None;
         self.hint = None;
+        self.settle_tip();
         if self.reader.is_some() {
             return self.on_reader_key(key);
         }
@@ -31,6 +32,7 @@ impl App {
             Key::List if !self.examples.is_empty() => self.open_list(),
             Key::Pull => return vec![Effect::Pull],
             Key::Script if self.script.is_some() => self.open_reader(None),
+            Key::Tip if self.tip_available() => self.on_tip(),
             Key::Restart if self.restart_offered() => return self.restart(),
             Key::Undo if self.restored.is_some() => return self.undo_restart(),
             Key::PageDown if !self.examples.is_empty() => {
@@ -93,6 +95,26 @@ impl App {
     }
 
     /// The file in the editor, at the gap if it has one.
+    /// The editor at `line` of the current file (1-based). The hint answers before it comes up.
+    pub(crate) fn edit_at(&mut self, line: usize) -> Vec<Effect> {
+        match self.current_path() {
+            Some(path) => {
+                let file = self.file_name().unwrap_or("p.c").to_string();
+                self.set_hint(&format!("öffnet {file} in VS Code …"));
+                vec![Effect::Edit { path, line }]
+            }
+            None => vec![],
+        }
+    }
+
+    /// The line of the first compiler error of the shown result, when it did not compile.
+    pub fn first_error_line(&self) -> Option<usize> {
+        if self.phase != Phase::Result {
+            return None;
+        }
+        crate::ui::result::first_error(&self.result()?.outcome).map(|d| d.line)
+    }
+
     fn edit(&mut self) -> Vec<Effect> {
         match self.current_path() {
             Some(path) => {
@@ -114,7 +136,12 @@ impl App {
         match self.phase {
             Phase::Done => {}
             Phase::Result => match key {
-                Key::Enter | Key::Right => self.weiter(),
+                // A build that did not compile: Enter goes to the error; → still moves on.
+                Key::Enter => match self.first_error_line() {
+                    Some(line) => return self.edit_at(line),
+                    None => self.weiter(),
+                },
+                Key::Right => self.weiter(),
                 Key::Left => self.nochmal(),
                 // Typing again starts a new prediction for an experiment (not for a write task).
                 Key::Char(c) if !self.is_write() => {

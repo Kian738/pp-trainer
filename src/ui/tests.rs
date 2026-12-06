@@ -422,7 +422,7 @@ fn a_write_task_opens_the_editor_and_checks_the_soll_output() {
     let j = job(a.on_changes(std::slice::from_ref(&save), false));
     a.on_outcome(&j, Outcome { run: Some(ran("pi: 3.14\n")), ..Outcome::default() });
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["Zeile 1 anders", "Erwartet", "pi: 3.141592653589793"]);
+    wants(&s, &["Zeile 1, ab Zeichen 9 anders", "Erwartet", "pi: 3.141592653589793"]);
     assert_eq!(a.suggested(), crate::schedule::Mark::Open);
 }
 

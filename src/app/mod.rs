@@ -59,6 +59,8 @@ pub enum Key {
     Figure,
     /// Menu `b`: open the current figure in full size.
     OpenFigure,
+    /// Menu `t` or a click on `Tipp n von m ›`: the next stage of the Tipp (write tasks).
+    Tip,
     /// Menu `s`: read the script full screen.
     Script,
     /// Shift+Enter: the previous match in the reader's search (Enter elsewhere).
@@ -169,6 +171,8 @@ pub struct Metrics {
     /// The clickable rows of the last frame's task text and where they are (same order).
     pub actions: Vec<crate::ui::blocks::Action>,
     pub action_rects: Vec<ratatui::layout::Rect>,
+    /// `task_off` that puts the stage the Tipp just revealed at the top of the task area.
+    pub tip_off: Option<usize>,
     /// The last frame was too small to draw (only a message): Esc and Strg+L open nothing.
     pub too_small: bool,
 }
@@ -188,6 +192,10 @@ pub struct App {
     pub scroll: usize,
     /// Task area: lines scrolled up from the bottom; `None` shows the end of the task text.
     pub task_off: Option<usize>,
+    /// Tipp stages revealed for this visit (not saved).
+    pub tips_shown: usize,
+    /// The stage to scroll the task to once the next frame has measured it.
+    pub tip_jump: Option<usize>,
     /// Result panel: lines scrolled down from the top.
     pub result_off: usize,
     pub metrics: RefCell<Metrics>,
@@ -291,6 +299,8 @@ impl App {
             results: BTreeMap::new(),
             scroll: 0,
             task_off: None,
+            tips_shown: 0,
+            tip_jump: None,
             result_off: 0,
             metrics: RefCell::new(Metrics::default()),
             menu: false,
@@ -385,6 +395,7 @@ impl App {
         // Runs still going belong to what he left: their outcomes are dropped.
         self.pending.clear();
         self.queued = false;
+        self.tips_shown = 0;
         self.error = None;
         self.reset_scroll();
         let name = self.examples[self.idx].name.clone();
@@ -527,6 +538,7 @@ mod pointer;
 mod reader;
 mod restart;
 mod run;
+mod tip;
 mod view;
 
 #[cfg(test)]

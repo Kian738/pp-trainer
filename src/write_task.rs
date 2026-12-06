@@ -91,7 +91,7 @@ pub fn check(reference: Option<&str>, output: &str) -> Check {
     Check::Differs { line, want: want.trim_end().to_string() }
 }
 
-fn normalized(s: &str) -> Vec<&str> {
+pub(crate) fn normalized(s: &str) -> Vec<&str> {
     let mut v: Vec<&str> = s.lines().map(str::trim_end).collect();
     while v.last().is_some_and(|l| l.is_empty()) {
         v.pop();

@@ -8,6 +8,7 @@ impl App {
     pub(super) fn reset_scroll(&mut self) {
         self.task_off = None;
         self.result_off = 0;
+        self.tip_jump = None;
         self.figure_cur = None;
     }
 

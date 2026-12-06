@@ -30,6 +30,9 @@ impl App {
         if live && self.current_path().is_some() {
             add('e', "Datei in VS Code öffnen", Key::Open, None);
         }
+        if self.tip_available() {
+            add('t', "Tipp", Key::Tip, None);
+        }
         if figures > 0 {
             add('b', "Abbildung öffnen", Key::OpenFigure, None);
         }

@@ -54,7 +54,7 @@ pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) {
 /// the result under its own heading (figures stay on F2).
 fn show_result(f: &mut Frame, app: &App, r: &crate::app::FileResult, file: &str, panel: Rect) {
     let inner = measure::text_area(panel);
-    let mut lines = result::lines(app, r, file, inner.width as usize);
+    let (mut lines, acts) = result::lines(app, r, file, inner.width as usize);
     let task_at = lines.len();
     if let Some(c) = app.content.as_ref().filter(|c| !c.task.trim().is_empty()) {
         lines.push(Line::default());
@@ -72,7 +72,9 @@ fn show_result(f: &mut Frame, app: &App, r: &crate::app::FileResult, file: &str,
         m.result_max = max;
         m.page = h;
     }
-    let visible: Vec<Line> = lines.into_iter().skip(off).take(shown).collect();
+    let mut visible: Vec<Line> = lines.into_iter().skip(off).take(shown).collect();
+    let rows = Rect { height: visible.len() as u16, ..inner };
+    act_rows(app, &mut visible, rows, |k| acts.iter().find(|(at, _)| *at == off + k).map(|(_, a)| a.clone()));
     f.render_widget(Paragraph::new(visible), inner);
     if more {
         let row = Rect { y: inner.bottom() - 1, height: 1, ..inner };
@@ -161,9 +163,13 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
     let task_max = len.saturating_sub(h);
     // The last text line stays visible with the `↓ mehr` row under it: one line less is hidden.
     let text_end_off = len.saturating_sub(t.text_len).saturating_sub(1);
+    // A Tipp stage that was just revealed goes to the top: the marker row and the `↓ mehr` row
+    // take two of the rows, the rest shows the stage from its title on.
+    let jump = app.tip_jump.and_then(|k| t.tip_starts.get(k)).map(|&s| len.saturating_sub(s + h.saturating_sub(2)).min(task_max));
+    app.metrics.borrow_mut().tip_off = jump;
     // A fresh task opens at its top (the davor line, then the section heading), read top-down
     // like the script; opening at its end cut into the middle of listings.
-    let off = if len <= h { 0 } else { app.task_off.unwrap_or(task_max).min(task_max) };
+    let off = if len <= h { 0 } else { jump.unwrap_or_else(|| app.task_off.unwrap_or(task_max)).min(task_max) };
     // Text hidden below takes the last row for a dim `↓ mehr`; the window above it keeps its
     // top, so one scrolled line moves the text by one line.
     // (A very short area keeps its rows for the text.)
@@ -215,9 +221,14 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
 /// Records the rows of `t[start..]` that a click acts on (for the hit list) and draws the one
 /// under the pointer reversed; for a command it says what the click does.
 fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'static>], rows: Rect) {
+    act_rows(app, visible, rows, |k| t.meta.get(start + k).and_then(|x| x.action.clone()));
+}
+
+/// `clickable_rows` for any panel: `action_at(k)` is what row `k` of `visible` does.
+fn act_rows(app: &App, visible: &mut [Line<'static>], rows: Rect, action_at: impl Fn(usize) -> Option<Action>) {
     let mut m = app.metrics.borrow_mut();
     for (k, line) in visible.iter_mut().enumerate() {
-        let Some(action) = t.meta.get(start + k).and_then(|x| x.action.clone()) else { continue };
+        let Some(action) = action_at(k) else { continue };
         let index = m.actions.len();
         if let Some(badge) = super::blocks::copy_badge(app, &action) {
             // Right after the click the row answers in place, hovered or not.
@@ -225,7 +236,12 @@ fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'
         } else if app.hover == Some(Hover::Action(index)) {
             // The whole row is reversed, so it reads as one button.
             let width = rows.width as usize;
-            let hint = if matches!(action, Action::Copy(_)) && line.width() + 2 + COPY_HINT.chars().count() <= width { COPY_HINT } else { "" };
+            let hint = match action {
+                Action::Copy(_) => COPY_HINT,
+                Action::Goto { .. } => GOTO_HINT,
+                _ => "",
+            };
+            let hint = if !hint.is_empty() && line.width() + 2 + hint.chars().count() <= width { hint } else { "" };
             let gap = width.saturating_sub(line.width() + hint.chars().count());
             line.spans.push(Span::raw(" ".repeat(gap)));
             if !hint.is_empty() {
@@ -242,6 +258,8 @@ fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'
 
 /// Said on a hovered command row.
 const COPY_HINT: &str = "klicken kopiert";
+/// Said on a hovered compiler message.
+const GOTO_HINT: &str = "klicken öffnet Zeile";
 
 /// The part of `text` that fits `width`, scrolled so the cursor stays visible.
 fn visible(text: &str, cursor: usize, width: usize) -> (String, usize) {

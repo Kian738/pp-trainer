@@ -24,6 +24,10 @@ pub enum Action {
     Copy(String),
     /// Open this figure file.
     Fig(String),
+    /// Open the current file in the editor at this line (1-based, as gcc says it) and column.
+    Goto { line: usize, col: usize },
+    /// Reveal the next stage of the Tipp.
+    Tip,
     /// Open the script at this 0-based line.
     Before(usize),
 }

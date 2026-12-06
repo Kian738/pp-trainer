@@ -1,7 +1,7 @@
 //! The result panel's text: output, his prediction, warnings, what the script says.
 //! Built as styled lines, wrapped to the panel width; scrolling is the panel's business.
 
-use super::blocks::{self, Mode};
+use super::blocks::{self, Action, Mode};
 use super::wrap::wrap_line;
 use crate::markup;
 use super::{bold, dim};
@@ -9,6 +9,7 @@ use crate::app::{App, FileResult};
 use crate::compare::{Comparison, Verdict};
 use crate::content::Content;
 use crate::diag::{Diag, Kind};
+use crate::diff::{self, Diff, Side};
 use crate::write_task::{self, Check};
 use crate::exec::{Outcome, Ran, TIMEOUT};
 use crate::present::{self, crash_text, omitted_note, reads_stdin, strip_paths, visible_controls};
@@ -30,12 +31,67 @@ fn green_bold() -> Style {
     Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
 }
 
+/// From the first differing character on: what the reference has there.
+fn want_mark() -> Style {
+    green_bold().add_modifier(Modifier::UNDERLINED)
+}
+
+/// From the first differing character on: what the output has there.
+fn got_mark() -> Style {
+    red().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+}
+
+/// `text` as a line, marked in `style` from char column `from` on. With `bar`, text that is
+/// missing at the end of the line is shown as a red `▏` where it should go.
+fn marked(text: &str, from: Option<usize>, style: Style, bar: bool) -> Line<'static> {
+    let Some(col) = from else { return Line::from(visible_controls(text)) };
+    let (head, tail) = diff::split_at_col(text, col);
+    let mut spans = vec![Span::raw(visible_controls(head))];
+    if !tail.is_empty() {
+        spans.push(Span::styled(visible_controls(tail), style));
+    } else if bar {
+        spans.push(Span::styled("▏", got_mark()));
+    }
+    Line::from(spans)
+}
+
+/// The first difference of a write task's output against its reference.
+fn write_diff(app: &App, stdout: &str) -> Option<Diff> {
+    if !app.is_write() {
+        return None;
+    }
+    diff::first_difference(&app.reference()?, stdout)
+}
+
 /// Everything below the panel's top, wrapped to `width`.
-pub fn lines(app: &App, r: &FileResult, file: &str, width: usize) -> Vec<Line<'static>> {
+/// Plus the rows a click acts on (index into the returned lines). A wrapped diag is clickable on
+/// its first row only.
+pub fn lines(app: &App, r: &FileResult, file: &str, width: usize) -> (Vec<Line<'static>>, Vec<(usize, Action)>) {
     let mut out: Vec<Line<'static>> = Vec::new();
-    body(&mut out, app, r);
+    let mut acts: Vec<(usize, Action)> = Vec::new();
+    body(&mut out, &mut acts, app, r);
     script(&mut out, app.content.as_ref(), file, r.outcome.run.as_ref().filter(|_| r.outcome.compiled()).map(|x| x.stdout.as_str()), width);
-    out.into_iter().flat_map(|l| wrap_line(l, width)).collect()
+    let mut pending = acts.into_iter().peekable();
+    let (mut wrapped, mut rows) = (Vec::new(), Vec::new());
+    for (i, l) in out.into_iter().enumerate() {
+        if let Some((_, a)) = pending.next_if(|(at, _)| *at == i) {
+            rows.push((wrapped.len(), a));
+        }
+        wrapped.extend(wrap_line(l, width));
+    }
+    (wrapped, rows)
+}
+
+/// Where Enter goes on a build that did not compile: the first error that names a line.
+/// `None` for link errors, a problem before the build, or a build that passed.
+pub fn first_error(o: &Outcome) -> Option<&Diag> {
+    if o.problem.is_some() || o.compiled() || o.explained.is_some() {
+        return None;
+    }
+    if o.raw_error.as_deref().is_some_and(|raw| !present::link_issues(raw).is_empty()) {
+        return None;
+    }
+    distinct(&o.diags, Kind::Error).into_iter().next()
 }
 
 fn section(lines: &mut Vec<Line<'static>>, title: &str, right: Option<Span<'static>>) {
@@ -50,7 +106,7 @@ fn section(lines: &mut Vec<Line<'static>>, title: &str, right: Option<Span<'stat
     lines.push(Line::from(spans));
 }
 
-fn body(lines: &mut Vec<Line<'static>>, app: &App, r: &FileResult) {
+fn body(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, app: &App, r: &FileResult) {
     let o: &Outcome = &r.outcome;
     if let Some(p) = &o.problem {
         section(lines, "Ging nicht", None);
@@ -58,7 +114,7 @@ fn body(lines: &mut Vec<Line<'static>>, app: &App, r: &FileResult) {
         return;
     }
     if !o.compiled() {
-        failed_build(lines, o);
+        failed_build(lines, acts, o);
         return;
     }
     let Some(run) = &o.run else { return };
@@ -66,7 +122,8 @@ fn body(lines: &mut Vec<Line<'static>>, app: &App, r: &FileResult) {
     if reads_stdin(&app.code) {
         lines.push(Line::from(Span::styled(STDIN_NOTE, yellow())));
     }
-    output(lines, run, r.comparison.as_ref());
+    let diff = write_diff(app, &run.stdout);
+    output(lines, run, r.comparison.as_ref(), diff.as_ref());
     if !run.stderr.trim().is_empty() {
         lines.extend(run.stderr.lines().map(|l| Line::from(Span::styled(visible_controls(&strip_paths(l)), red()))));
     }
@@ -78,7 +135,7 @@ fn body(lines: &mut Vec<Line<'static>>, app: &App, r: &FileResult) {
         lines.push(Line::from(Span::styled("Ausgabe wie im Skript", dim())));
     }
     if app.is_write() {
-        write_verdict(lines, app.reference().as_deref(), &run.stdout);
+        write_verdict(lines, app.reference().as_deref(), &run.stdout, diff.as_ref());
     }
     if let Some(c) = &r.comparison {
         let verdict = match c.verdict() {
@@ -89,18 +146,23 @@ fn body(lines: &mut Vec<Line<'static>>, app: &App, r: &FileResult) {
         section(lines, "Deine Vorhersage", Some(verdict));
         lines.push(Line::from(prediction_spans(&r.prediction, &c.predicted)));
     }
-    warnings(lines, &o.diags);
+    warnings(lines, acts, &o.diags);
 }
 
-/// A write task against its reference: `✓ stimmt` in green, or the reference and the first line
-/// that differs. Without a reference nothing is added: he grades the output himself.
-fn write_verdict(lines: &mut Vec<Line<'static>>, reference: Option<&str>, stdout: &str) {
+/// A write task against its reference: `✓ stimmt` in green, or the reference with the first
+/// difference marked from its first character on. Without a reference nothing is added: he
+/// grades the output himself.
+fn write_verdict(lines: &mut Vec<Line<'static>>, reference: Option<&str>, stdout: &str, diff: Option<&Diff>) {
     match write_task::check(reference, stdout) {
         Check::NoReference => {}
         Check::Match => section(lines, "Vergleich", Some(Span::styled("✓ stimmt", green_bold()))),
         Check::Differs { line, want } => {
-            section(lines, "Erwartet", Some(Span::styled(format!("Zeile {line} anders"), red())));
-            lines.extend(want.lines().map(|l| Line::from(visible_controls(l))));
+            let right = diff.map_or_else(|| format!("Zeile {line} anders"), Diff::text);
+            section(lines, "Erwartet", Some(Span::styled(right, red())));
+            if diff.is_some_and(|d| d.whitespace_only) {
+                lines.push(Line::from(Span::styled("nur Leerzeichen anders", dim())));
+            }
+            lines.extend(want.lines().enumerate().map(|(i, l)| marked(l, diff.and_then(|d| d.mark_from(i, Side::Reference)), want_mark(), false)));
         }
     }
 }
@@ -108,7 +170,7 @@ fn write_verdict(lines: &mut Vec<Line<'static>>, reference: Option<&str>, stdout
 /// Above the output of a program that reads stdin: pp gives it none, so its values are junk.
 const STDIN_NOTE: &str = "liest Eingabe (scanf) – pp gibt keine Eingabe, die Werte sind zufällig";
 
-fn failed_build(lines: &mut Vec<Line<'static>>, o: &Outcome) {
+fn failed_build(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, o: &Outcome) {
     let links = o.raw_error.as_deref().map(present::link_issues).unwrap_or_default();
     if let Some(why) = &o.explained {
         section(lines, "Verlinkt nicht", None);
@@ -121,12 +183,12 @@ fn failed_build(lines: &mut Vec<Line<'static>>, o: &Outcome) {
         lines.extend(links.iter().map(|i| Line::from(Span::styled(i.text(), red()))));
     } else {
         section(lines, "Kompiliert nicht", None);
-        diags(lines, &o.diags, Kind::Error);
+        diags(lines, acts, &o.diags, Kind::Error);
         if let Some(raw) = &o.raw_error {
             lines.extend(present::raw_lines(raw).into_iter().map(|l| Line::from(Span::styled(l, dim()))));
         }
     }
-    warnings(lines, &o.diags);
+    warnings(lines, acts, &o.diags);
 }
 
 fn exit_span(run: &Ran) -> Span<'static> {
@@ -140,9 +202,10 @@ fn exit_span(run: &Ran) -> Span<'static> {
     }
 }
 
-/// The real output; words he did not predict are underlined in yellow. The marks are byte
-/// ranges of the raw text, so control characters are made visible per piece.
-fn output(lines: &mut Vec<Line<'static>>, run: &Ran, cmp: Option<&Comparison>) {
+/// The real output; words he did not predict are underlined in yellow, and the first line that
+/// differs from a write task's reference is red from its first differing character on. The
+/// marks are byte ranges of the raw text, so control characters are made visible per piece.
+fn output(lines: &mut Vec<Line<'static>>, run: &Ran, cmp: Option<&Comparison>, diff: Option<&Diff>) {
     if run.stdout.is_empty() {
         lines.push(Line::from(Span::styled("(keine Ausgabe)", dim())));
         return;
@@ -150,6 +213,10 @@ fn output(lines: &mut Vec<Line<'static>>, run: &Ran, cmp: Option<&Comparison>) {
     let miss = yellow().add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
     let total = run.stdout.lines().count();
     for (i, text) in run.stdout.lines().take(MAX_LINES).enumerate() {
+        if let Some(col) = diff.and_then(|d| d.mark_from(i, Side::Output)) {
+            lines.push(marked(text, Some(col), got_mark(), true));
+            continue;
+        }
         let mut spans = Vec::new();
         let mut at = 0;
         for w in cmp.into_iter().flat_map(|c| c.actual.iter()).filter(|w| w.line == i && !w.hit) {
@@ -200,11 +267,11 @@ fn prediction_spans(text: &str, words: &[(String, bool)]) -> Vec<Span<'static>> 
     out
 }
 
-fn warnings(lines: &mut Vec<Line<'static>>, all: &[Diag]) {
+fn warnings(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, all: &[Diag]) {
     let n = distinct(all, Kind::Warning).len();
     if n > 0 {
         section(lines, if n == 1 { "Warnung" } else { "Warnungen" }, None);
-        diags(lines, all, Kind::Warning);
+        diags(lines, acts, all, Kind::Warning);
     }
 }
 
@@ -219,13 +286,14 @@ fn distinct(all: &[Diag], kind: Kind) -> Vec<&Diag> {
     out
 }
 
-fn diags(lines: &mut Vec<Line<'static>>, all: &[Diag], kind: Kind) {
+fn diags(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, all: &[Diag], kind: Kind) {
     let color = if kind == Kind::Error { red() } else { yellow() };
     for d in distinct(all, kind) {
         let mut spans = vec![Span::styled(format!("Z. {}  ", d.line), color), Span::raw(strip_paths(&d.message))];
         if let Some(fl) = &d.flag {
             spans.push(Span::styled(format!("  {fl}"), dim()));
         }
+        acts.push((lines.len(), Action::Goto { line: d.line, col: d.col }));
         lines.push(Line::from(spans));
     }
 }
@@ -253,7 +321,8 @@ fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdou
     {
         lines.push(Line::default());
         lines.push(Line::from(Span::styled("Im Skript:", dim())));
-        lines.extend(want.lines().map(|l| Line::from(visible_controls(l))));
+        let diff = diff::first_difference(want, out);
+        lines.extend(want.lines().enumerate().map(|(i, l)| marked(l, diff.and_then(|d| d.mark_from(i, Side::Reference)), want_mark(), false)));
     }
     if !c.explain.trim().is_empty() {
         lines.push(Line::default());
@@ -309,7 +378,7 @@ mod tests {
     fn repeated_warnings_are_shown_once() {
         let w = Diag { kind: Kind::Warning, line: 3, col: 1, message: "unused".into(), flag: Some("-Wunused".into()) };
         let mut l = Vec::new();
-        warnings(&mut l, &[w.clone(), w.clone(), Diag { col: 9, ..w.clone() }]);
+        warnings(&mut l, &mut Vec::new(), &[w.clone(), w.clone(), Diag { col: 9, ..w.clone() }]);
         assert_eq!(text(&l), ["Warnung", "Z. 3  unused  -Wunused"], "same line and message, other column: one");
     }
 }

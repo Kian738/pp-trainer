@@ -4,7 +4,8 @@
 
 use super::wrap::clip_spans;
 use super::blocks::{self, Action, Mode};
-use super::{dim, wrap};
+use super::{bold, dim, wrap};
+use crate::tips::Stage;
 #[cfg(test)]
 use super::blocks::is_heading;
 use crate::app::App;
@@ -54,6 +55,8 @@ pub struct Task {
     pub meta: Vec<Meta>,
     /// The panel shows a sticky header row (a section, a page or a heading is known).
     pub header: bool,
+    /// The line each revealed Tipp stage starts at (its title), in order.
+    pub tip_starts: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -85,7 +88,7 @@ pub fn figure_max_rows(inner_h: usize) -> u16 {
 /// Source, task and figures. `panel_h` is the height of the whole right panel, not of the part
 /// the task scrolls in: a figure is fitted to the panel and scrolled into view.
 pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> Task {
-    let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), text_len: 0, meta: Vec::new(), header: false };
+    let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), text_len: 0, meta: Vec::new(), header: false, tip_starts: Vec::new() };
     let Some(c) = &app.content else {
         if let Some(file) = &app.content_error {
             t.lines.push(Line::from(Span::styled(format!("Inhalt fehlerhaft: {file}"), dim())));
@@ -108,6 +111,30 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> 
         t.lines.push(r.line);
     }
     t.header = c.page > 0 || !c.section.trim().is_empty() || !doc.heads.is_empty() || t.meta.iter().any(|m| m.page > 0);
+    // The Tipp: the stages he asked for below the text, then the row that asks for the next.
+    for stage in app.tips_revealed() {
+        t.tip_starts.push(t.lines.len() + 1);
+        t.lines.push(Line::default());
+        t.lines.push(Line::from(Span::styled(stage.title(), bold())));
+        t.meta.resize(t.lines.len(), Meta { page: c.page, ..Meta::default() });
+        let rows = match &stage {
+            Stage::Output(text) => text.lines().flat_map(|l| wrap::wrap_line(Line::from(l.to_string()), width)).map(|line| (line, None)).collect::<Vec<_>>(),
+            Stage::Script(text) => {
+                let doc = blocks::render(&markup::parse(text), width, Mode::Task, &markup::label_of, 0);
+                doc.rows.into_iter().map(|r| (r.line, r.action)).collect()
+            }
+        };
+        for (line, action) in rows {
+            t.lines.push(line);
+            t.meta.push(Meta { page: c.page, head: None, action });
+        }
+    }
+    if let Some(row) = app.tip_row() {
+        t.lines.push(Line::default());
+        t.lines.push(Line::from(Span::styled(row, dim())));
+        t.meta.resize(t.lines.len() - 1, Meta::default());
+        t.meta.push(Meta { page: c.page, head: None, action: Some(Action::Tip) });
+    }
     let n = c.figures.len();
     let inline = gallery.active();
     if n > 0 && !inline {
