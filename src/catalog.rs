@@ -26,17 +26,17 @@ pub struct Example {
     pub files: Vec<String>,
 }
 
-/// All examples, in course order. Folders without a non-empty `.c` file are skipped
-/// (e.g. `04.06b` has an empty `deklaration.c` next to `p.c`).
+/// All examples, in course order. A blank `.c` file next to a non-blank one is skipped
+/// (`04.06b` has an empty `deklaration.c` next to `p.c`). A folder whose files are all blank
+/// is kept: there he writes the whole program himself (`04.05a_main`, `04.05b_return`).
 pub fn scan(src: &dyn Source) -> io::Result<Vec<Example>> {
     let mut out = Vec::new();
     for dir in src.dirs()? {
         let Some(name) = order::parse(&dir) else { continue };
-        let mut files: Vec<String> = src
-            .c_files(&dir)?
-            .into_iter()
-            .filter(|f| src.read(&dir, f).is_ok_and(|s| !s.trim().is_empty()))
-            .collect();
+        let all = src.c_files(&dir)?;
+        let filled: Vec<String> =
+            all.iter().filter(|f| src.read(&dir, f).is_ok_and(|s| !s.trim().is_empty())).cloned().collect();
+        let mut files = if filled.is_empty() { all } else { filled };
         if files.is_empty() {
             continue;
         }
@@ -50,7 +50,7 @@ pub fn scan(src: &dyn Source) -> io::Result<Vec<Example>> {
 /// True when the source asks him to write code (a gap) rather than to read it:
 /// `ToDo: Hier Hex-Werte einfügen`, `// Definition von a und b hier angeben`.
 pub fn is_gap(code: &str) -> bool {
-    marker_line(code).is_some() || main_is_empty(code)
+    code.trim().is_empty() || marker_line(code).is_some() || main_is_empty(code)
 }
 
 /// 1-based line of the first gap marker (`ToDo`, `hier angeben`, `hier einfügen`).
@@ -64,6 +64,9 @@ fn marker_line(code: &str) -> Option<usize> {
 /// The line to put the cursor on when he has to fill a gap: the marker, else the line after
 /// the `{` of an empty `main` (the same line when `{}` sits on one line).
 pub fn gap_line(code: &str) -> Option<usize> {
+    if code.trim().is_empty() {
+        return Some(1);
+    }
     if let Some(n) = marker_line(code) {
         return Some(n);
     }
@@ -245,13 +248,17 @@ mod tests {
             ("04.05d_command_chaining", "notes.txt", "x"),
             (".vscode", "run.c", "x"),
             ("04.99z_empty", "", ""),
+            ("04.05a_main", "p.c", "
+
+"),
         ]);
         let ex = scan(&src).unwrap();
         let names: Vec<&str> = ex.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["04.05d_command_chaining", "04.06b_printf_deklaration", "05.04a_sizeof"]);
-        assert_eq!(ex[0].files, ["p2.c", "p10.c"]);
-        assert_eq!(ex[1].files, ["p.c"], "empty deklaration.c is not a program");
-        assert_eq!((ex[2].chapter, ex[2].label.as_str(), ex[2].topic.as_str()), (5, "05.04a", "sizeof"));
+        assert_eq!(names, ["04.05a_main", "04.05d_command_chaining", "04.06b_printf_deklaration", "05.04a_sizeof"]);
+        assert_eq!(ex[0].files, ["p.c"], "a folder of only blank files is a write-from-scratch task");
+        assert_eq!(ex[1].files, ["p2.c", "p10.c"]);
+        assert_eq!(ex[2].files, ["p.c"], "empty deklaration.c is not a program");
+        assert_eq!((ex[3].chapter, ex[3].label.as_str(), ex[3].topic.as_str()), (5, "05.04a", "sizeof"));
     }
 
     #[test]
@@ -274,5 +281,10 @@ mod gap_tests {
         assert_eq!(gap_line("int main(void) { }\n"), Some(1), "one-liner");
         assert_eq!(gap_line("int main(void){return 0;}"), None);
         assert!(is_gap("int main(void) {}") && !is_gap("int main(void){return 0;}"));
+        assert!(is_gap("
+
+") && gap_line("
+
+") == Some(1), "blank file: write it all");
     }
 }

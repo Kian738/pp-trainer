@@ -5,23 +5,31 @@ use super::*;
 
 impl App {
     /// The pointer moved onto `spot`. Returns true when that changes what is drawn, so the
-    /// screen is only drawn again then. Hovering a list row moves the list cursor onto it.
+    /// screen is only drawn again then. A list row under the pointer gets a mark but not the
+    /// selection: the keys own that, so a nudged mouse never pulls the cursor away (as in VS
+    /// Code's quick pick). A click selects.
     pub fn on_hover(&mut self, spot: Option<Hover>) -> bool {
         if self.hover == spot {
             return false;
         }
         self.hover = spot;
-        if let Some(Hover::Row(row)) = spot
-            && let Some(list) = self.list.as_mut()
-        {
-            list.point(row);
-        }
         true
+    }
+
+    /// A key was pressed: the list's hover mark goes until the pointer really moves again.
+    pub fn keys_take_over(&mut self) -> bool {
+        let had = matches!(self.hover, Some(Hover::Row(_)));
+        if had {
+            self.hover = None;
+        }
+        had
     }
 
     /// The pointer did not move but the screen did (a resize, a box that closed): what it is on
     /// now. Only the highlight follows; the list cursor stays where the keys put it.
     pub fn rehover(&mut self, spot: Option<Hover>) -> bool {
+        // Rows scrolling under a still pointer are not hovered: only a move marks a row.
+        let spot = spot.filter(|s| !matches!(s, Hover::Row(_)));
         let changed = self.hover != spot;
         self.hover = spot;
         changed
@@ -44,6 +52,10 @@ impl App {
                 self.on_key(Key::Enter)
             }
             Some(Hover::Key(k)) => self.on_key(k),
+            Some(Hover::Divider) => {
+                self.dragging = true;
+                vec![]
+            }
         }
     }
 }

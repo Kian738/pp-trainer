@@ -36,6 +36,10 @@ pub struct Hits {
     pub rows: Vec<(Rect, usize)>,
     /// The F1 box while it is open: a click outside it closes it.
     pub help: Rect,
+    /// The two columns where code and task meet (empty when they are stacked).
+    pub divider: Rect,
+    /// The automatic code width for this example, the detent the divider snaps to.
+    pub auto_code: u16,
 }
 
 fn inside(r: Rect, x: u16, y: u16) -> bool {
@@ -55,7 +59,10 @@ impl Hits {
             }
             return (!inside(self.list, x, y)).then_some(Hover::Outside);
         }
-        self.buttons.iter().find(|(r, _)| inside(*r, x, y)).map(|h| Hover::Key(h.1))
+        if let Some(h) = self.buttons.iter().find(|(r, _)| inside(*r, x, y)) {
+            return Some(Hover::Key(h.1));
+        }
+        inside(self.divider, x, y).then_some(Hover::Divider)
     }
 
     /// The key a wheel turn at this point stands for: the pane under the pointer scrolls.
@@ -137,15 +144,31 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
     if app.phase == Phase::Done {
         panel::done(f, app, rows[2]);
     } else {
-        let main = columns(app, rows[2]);
+        let (main, auto) = columns(app, rows[2]);
         code::draw(f, app, main[0]);
         panel::draw(f, app, gallery, main[1]);
         hits.code = main[0];
         hits.panel = main[1];
+        if main[0].y == main[1].y {
+            hits.divider = Rect { x: main[0].right().saturating_sub(1), width: 2, ..main[0] };
+            hits.auto_code = auto;
+            if app.dragging || app.hover == Some(Hover::Divider) {
+                let buf = f.buffer_mut();
+                for y in main[0].top()..main[0].bottom() {
+                    for x in [main[0].right() - 1, main[1].x] {
+                        buf[(x, y)].set_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+                    }
+                }
+            }
+        }
     }
     footer(f, app, rows[3], &mut hits);
     if let Some(ov) = &app.list {
-        hits.list = list::draw(f, ov, area, &mut hits.rows);
+        let hover = match app.hover {
+            Some(Hover::Row(r)) => Some(r),
+            _ => None,
+        };
+        hits.list = list::draw(f, ov, area, hover, &mut hits.rows);
         hits.code = Rect::default();
         hits.panel = Rect::default();
     }
@@ -156,15 +179,18 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
 }
 
 /// Code and task panel: side by side when the terminal is wide (the code takes what it needs,
-/// the task the rest), one above the other otherwise.
-fn columns(app: &App, area: Rect) -> std::rc::Rc<[Rect]> {
+/// or the width he dragged the divider to, the task the rest), one above the other otherwise.
+/// Also returns the automatic code width.
+fn columns(app: &App, area: Rect) -> (std::rc::Rc<[Rect]>, u16) {
     if area.width < WIDE {
-        return Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage(50), Constraint::Percentage(50)]).split(area);
+        return (Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage(50), Constraint::Percentage(50)]).split(area), 0);
     }
     let longest = app.code.lines().map(|l| l.replace('\t', "    ").chars().count()).max().unwrap_or(0);
     let number_width = app.code.lines().count().max(1).to_string().len();
-    let (code, _) = measure::split(area.width, longest, number_width);
-    Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(code), Constraint::Min(0)]).split(area)
+    let (auto, _) = measure::split(area.width, longest, number_width);
+    let code = app.state.code_width.map_or(auto, |w| measure::dragged(area.width, w));
+    let cols = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(code), Constraint::Min(0)]).split(area);
+    (cols, auto)
 }
 
 /// A header row from its pieces; the clickable ones report their columns and are underlined

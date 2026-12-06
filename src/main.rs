@@ -244,15 +244,22 @@ fn event_loop(
                     Event::Key(k) => {
                         dirty = true;
                         if let Some(key) = keys::map(k) {
+                            app.keys_take_over();
                             effects.extend(app.on_key(key));
                         }
                     }
                     // A pointer that only moves redraws only when it is over something new.
                     Event::Mouse(m) => match m.kind {
-                        MouseEventKind::Moved => {
+                        // Some terminals repeat Moved for the same cell: that is not a move.
+                        MouseEventKind::Moved if pointer != Some((m.column, m.row)) => {
                             pointer = Some((m.column, m.row));
                             dirty |= app.on_hover(hits.spot(m.column, m.row));
                         }
+                        MouseEventKind::Drag(MouseButton::Left) if app.dragging => {
+                            let width = (m.column + 1).saturating_sub(hits.code.x);
+                            dirty |= app.drag_to(width, hits.auto_code);
+                        }
+                        MouseEventKind::Up(MouseButton::Left) => dirty |= app.end_drag(),
                         MouseEventKind::Down(MouseButton::Left) => {
                             dirty = true;
                             pointer = Some((m.column, m.row));

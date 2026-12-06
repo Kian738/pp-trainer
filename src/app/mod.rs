@@ -72,6 +72,8 @@ pub enum Hover {
     Key(Key),
     Row(usize),
     Outside,
+    /// The line between the code and the task: drag it to resize.
+    Divider,
 }
 
 /// Work for the shell around the app.
@@ -217,6 +219,8 @@ pub struct App {
     restore_check: bool,
     /// What the pointer is on (see [`Hover`]).
     pub hover: Option<Hover>,
+    /// The divider is held down and follows the pointer.
+    pub dragging: bool,
     /// The "wartet" dot is bright (every 600 ms; the shell sets it).
     pub blink: bool,
     /// No animation and no colour: the dot stays still (`NO_COLOR`, `TERM=dumb`, reduced motion).
@@ -286,6 +290,7 @@ impl App {
             restored: None,
             restore_check: false,
             hover: None,
+            dragging: false,
             blink: true,
             still: false,
             repo: crate::course::Repo::default(),
@@ -483,6 +488,7 @@ impl App {
     }
 }
 
+mod divider;
 mod keys;
 mod nav;
 mod pointer;

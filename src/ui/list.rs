@@ -24,8 +24,9 @@ pub fn rect(area: Rect) -> Rect {
 }
 
 /// Draws the list and returns its box (the wheel scrolls it). `rows` gets the screen rectangle
-/// and the row index of every example row on screen (for hover and click).
-pub fn draw(f: &mut Frame, ov: &Overlay, area: Rect, rows: &mut Vec<(Rect, usize)>) -> Rect {
+/// and the row index of every example row on screen (for hover and click). `hover` is the row
+/// under a pointer that moved: it gets a `›` mark, never the selection (the keys own that).
+pub fn draw(f: &mut Frame, ov: &Overlay, area: Rect, hover: Option<usize>, rows: &mut Vec<(Rect, usize)>) -> Rect {
     let r = rect(area);
     f.render_widget(Clear, r);
     let block = Block::default()
@@ -44,17 +45,18 @@ pub fn draw(f: &mut Frame, ov: &Overlay, area: Rect, rows: &mut Vec<(Rect, usize
             rows.push((Rect { x: inner.x, y: inner.y + (i - top) as u16, width: inner.width, height: 1 }, i));
         }
     }
-    let lines: Vec<Line> = visible.map(|(i, row)| row_line(row, i == ov.cursor, width)).collect();
+    let lines: Vec<Line> = visible.map(|(i, row)| row_line(row, i == ov.cursor, hover == Some(i), width)).collect();
     f.render_widget(Paragraph::new(lines), inner);
     r
 }
 
-fn row_line(row: &Row, selected: bool, width: usize) -> Line<'static> {
+fn row_line(row: &Row, selected: bool, hovered: bool, width: usize) -> Line<'static> {
     match row {
         Row::Chapter(ch) => Line::from(Span::styled(fit(&format!(" Kapitel {ch}"), width), bold())),
         Row::Item(it) => {
             let text = format!(
-                "   {}  {}  {}  {}",
+                " {}  {}  {}  {}  {}",
+                if hovered { '›' } else { ' ' },
                 fit(&it.name, 8),
                 fit(&it.label, 36),
                 fit(&it.state, 22),

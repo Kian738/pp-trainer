@@ -101,7 +101,7 @@ fn a_click_outside_the_f1_box_closes_it_and_inside_does_nothing() {
 }
 
 #[test]
-fn hovering_a_list_row_moves_the_cursor_and_a_click_opens_the_example() {
+fn hovering_a_list_row_marks_it_without_moving_the_cursor_and_a_click_opens_it() {
     let mut app = app();
     app.open_list();
     let (hits, _) = frame(&app, 110, 32);
@@ -109,8 +109,15 @@ fn hovering_a_list_row_moves_the_cursor_and_a_click_opens_the_example() {
     let (r, _) = hits.rows.iter().find(|(_, i)| *i == row).expect("the row is on screen");
     let spot = hits.spot(r.x + 1, r.y);
     assert_eq!(spot, Some(Hover::Row(row)));
+    let before = app.list.as_ref().unwrap().cursor;
+    assert!(app.on_hover(spot));
+    assert_eq!(app.list.as_ref().unwrap().cursor, before, "a nudged mouse never steals the selection");
+    let (_, buf) = frame(&app, 110, 32);
+    assert_eq!(buf[(r.x + 1, r.y)].symbol(), "›", "the hovered row gets the mark");
+    assert!(app.keys_take_over(), "a key clears the mark");
+    assert_eq!(app.hover, None);
+    assert!(!app.keys_take_over(), "nothing left to clear");
     app.on_hover(spot);
-    assert_eq!(app.list.as_ref().unwrap().selected(), 1, "the hovered row is the cursor");
     app.on_click(spot);
     assert!(app.list.is_none(), "the click closes the list");
     assert_eq!(app.idx, 1, "and opens the example");
@@ -162,11 +169,14 @@ fn rehover_follows_the_screen_without_moving_the_list_cursor() {
     let mut app = app();
     app.open_list();
     let before = app.list.as_ref().unwrap().cursor;
-    assert!(app.rehover(Some(Hover::Row(3))));
+    app.on_hover(Some(Hover::Outside));
+    assert!(app.rehover(Some(Hover::Row(3))), "rows scrolling under a still pointer are not hovered");
+    assert_eq!(app.hover, None);
     assert_eq!(app.list.as_ref().unwrap().cursor, before, "keys own the cursor");
     assert!(!app.rehover(Some(Hover::Row(3))), "no change, no redraw");
+    app.on_hover(Some(Hover::Outside));
     app.on_key(Key::Quit);
-    assert!(app.rehover(None), "the box closed: the stale highlight goes");
+    assert!(app.rehover(None), "the box closed: the stale hover goes");
     assert_eq!(app.hover, None);
 }
 
@@ -176,4 +186,28 @@ fn the_pulse_redraws_only_while_the_dot_is_on_screen() {
     assert!(!app.pulses(), "a predict task has no dot");
     app.still = true;
     assert!(!app.pulses(), "a still screen needs no redraw");
+}
+
+/// The divider between code and task: grabbed, dragged live, snaps back near the automatic
+/// width, kept on release, and both columns stay usable.
+#[test]
+fn the_divider_drags_live_snaps_to_auto_and_is_kept() {
+    let mut app = app();
+    let (hits, _) = frame(&app, 110, 32);
+    let d = hits.divider;
+    assert_eq!(d.width, 2, "two columns to grab");
+    assert_eq!(hits.spot(d.x, d.y + 3), Some(Hover::Divider));
+    assert!(!app.drag_to(60, hits.auto_code), "no drag without a press");
+    app.on_click(Some(Hover::Divider));
+    assert!(app.dragging);
+    assert!(app.drag_to(hits.auto_code + 20, hits.auto_code));
+    let (wide, _) = frame(&app, 110, 32);
+    assert_eq!(wide.code.width, hits.auto_code + 20, "the code column follows the pointer");
+    assert!(app.drag_to(hits.auto_code + 1, hits.auto_code), "near auto");
+    assert_eq!(app.state.code_width, None, "snaps to the automatic width");
+    app.drag_to(500, hits.auto_code);
+    assert!(app.end_drag());
+    assert!(!app.dragging);
+    let (clamped, _) = frame(&app, 110, 32);
+    assert_eq!(clamped.panel.width, crate::ui::measure::MIN_DRAG, "the task column keeps its minimum");
 }

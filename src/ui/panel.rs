@@ -1,6 +1,6 @@
 //! The right-hand panel. Before the run: the task, scrolled from its bottom, above a fixed
 //! block with the mode and, for a prediction, the field. After the run: the result, scrolled
-//! from its top.
+//! from its top, and the task again below it, so he can still read what was asked.
 
 use super::{ACCENT, bold, dim, measure, relative, result, task};
 use crate::app::{App, Phase};
@@ -46,11 +46,20 @@ pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) {
     }
 }
 
-/// From the top; a dim `↓ mehr` on the last row while there is more below.
-fn show_result(f: &mut Frame, app: &App, r: &crate::app::FileResult, file: &str, inner: Rect) {
-    let lines = result::lines(app, r, file, inner.width as usize);
+/// From the top; a dim `↓ mehr` on the last row while there is more below. The task follows
+/// the result under its own heading (figures stay on F2).
+fn show_result(f: &mut Frame, app: &App, r: &crate::app::FileResult, file: &str, panel: Rect) {
+    let inner = measure::text_area(panel);
+    let mut lines = result::lines(app, r, file, inner.width as usize);
+    let task_at = lines.len();
+    if let Some(c) = app.content.as_ref().filter(|c| !c.task.trim().is_empty()) {
+        lines.push(Line::default());
+        lines.push(Line::from(Span::styled("Aufgabe", bold())));
+        lines.extend(task::rich(&c.task, inner.width as usize));
+    }
     let h = inner.height as usize;
-    let max = lines.len().saturating_sub(h);
+    let lines_len = lines.len();
+    let max = lines_len.saturating_sub(h);
     let off = app.result_off.min(max);
     let more = off < max;
     let shown = if more { h - 1 } else { h };
@@ -63,7 +72,9 @@ fn show_result(f: &mut Frame, app: &App, r: &crate::app::FileResult, file: &str,
     f.render_widget(Paragraph::new(visible), inner);
     if more {
         let row = Rect { y: inner.bottom() - 1, height: 1, ..inner };
-        f.render_widget(Paragraph::new(Line::from(Span::styled("↓ mehr", dim()))), row);
+        let below = off + shown <= task_at && task_at < lines_len;
+        let hint = if below { "↓ mehr · darunter die Aufgabe" } else { "↓ mehr" };
+        f.render_widget(Paragraph::new(Line::from(Span::styled(hint, dim()))), row);
     }
 }
 

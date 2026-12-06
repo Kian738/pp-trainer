@@ -17,6 +17,8 @@ pub struct State {
     pub cards: Cards,
     /// The "start pp in VS Code's terminal" tip was shown once.
     pub vscode_tip: bool,
+    /// Width of the code pane he dragged the divider to; `None` is the automatic width.
+    pub code_width: Option<u16>,
 }
 
 pub trait Store {
