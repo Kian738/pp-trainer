@@ -20,6 +20,8 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
         KeyCode::Char('c') if ctrl => Key::Quit,
         KeyCode::Char('e') if ctrl => Key::Open,
         KeyCode::Char('u') if ctrl => Key::ClearLine,
+        KeyCode::Char('l') if ctrl => Key::List,
+        KeyCode::Char('g') if ctrl => Key::Pull,
         // Ctrl+Backspace is Ctrl+H in some terminals; Ctrl+W as in shells.
         KeyCode::Char('w' | 'h') if ctrl => Key::DeleteWord,
         KeyCode::Char(_) if ctrl => return None,
@@ -68,6 +70,13 @@ mod tests {
         assert_eq!(k(KeyCode::Char('h'), KeyModifiers::CONTROL), Some(Key::DeleteWord));
         assert_eq!(k(KeyCode::Char('w'), KeyModifiers::CONTROL), Some(Key::DeleteWord));
         assert_eq!(k(KeyCode::Backspace, KeyModifiers::NONE), Some(Key::Backspace));
+    }
+
+    #[test]
+    fn the_list_and_the_course_pull_have_free_keys() {
+        assert_eq!(k(KeyCode::Char('l'), KeyModifiers::CONTROL), Some(Key::List));
+        assert_eq!(k(KeyCode::Char('g'), KeyModifiers::CONTROL), Some(Key::Pull));
+        assert_eq!(k(KeyCode::Char('u'), KeyModifiers::CONTROL), Some(Key::ClearLine), "Strg+U still clears");
     }
 
     #[test]

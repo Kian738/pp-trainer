@@ -8,8 +8,23 @@ impl App {
     /// many files at once (git pull) only reload the list.
     pub fn on_changes(&mut self, changes: &[Change], structure: bool) -> Vec<Effect> {
         let mut effects = self.handle_changes(changes, structure);
-        effects.extend(self.take_prebuilds());
+        effects.extend(self.take_effects());
         effects
+    }
+
+    /// A result of the background git work (see `crate::course`). A good pull clears the
+    /// "neue Beispiele" count and reloads the list; a refused one stays in the header.
+    pub fn on_repo(&mut self, msg: crate::course::RepoMsg) {
+        use crate::course::RepoMsg;
+        match msg {
+            RepoMsg::News(n) => self.repo.news = n.unwrap_or(0),
+            RepoMsg::Pulled(Ok(())) => {
+                self.repo.news = 0;
+                self.repo.message = None;
+                self.rescan();
+            }
+            RepoMsg::Pulled(Err(m)) => self.repo.message = Some(m),
+        }
     }
 
     fn handle_changes(&mut self, changes: &[Change], structure: bool) -> Vec<Effect> {

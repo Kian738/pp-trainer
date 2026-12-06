@@ -26,6 +26,8 @@ several files (`04.05d_command_chaining`) are walked file by file with Tab.
 | ← / n | nochmal: comes back after 3 days, then 10, then 30 |
 | → / g | gewusst: done |
 | Bild↑ / Bild↓ | previous / next example |
+| Strg+L (or `l` on the result) | list of all examples: ↑ ↓ PgUp PgDn Home End, Enter goes, Esc closes |
+| Strg+G | pull the new examples of the course repo (`git pull --ff-only`, shown in the header when there are some) |
 | Tab | next file in the folder |
 | ↑ ↓ / wheel | scroll the task (wheel: the pane under the pointer) |
 | Umschalt+↑ ↓, Bild↑ ↓ on result | scroll the result |

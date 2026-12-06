@@ -78,6 +78,19 @@ pub fn open_file(root: &Path, file: &Path, line: usize) {
     let _ = command(&cmd).spawn();
 }
 
+/// `05.06l_pi/p.c:6`: the file relative to the process folder when it lies under it (forward
+/// slashes), else the full path. VS Code's terminal turns `path:line` into a clickable file link.
+pub fn location(file: &Path, cwd: Option<&Path>, line: usize) -> String {
+    let line = line.max(1);
+    match cwd.and_then(|c| file.strip_prefix(c).ok()) {
+        Some(rel) if rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) => {
+            let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+            format!("{}:{line}", parts.join("/"))
+        }
+        _ => format!("{}:{line}", file.display()),
+    }
+}
+
 /// Opens a figure with the OS opener (full size, in the viewer).
 pub fn open_external(path: &Path) {
     let _ = command(&os_open_command(path)).spawn();
@@ -94,6 +107,15 @@ mod tests {
         assert_eq!(c.args[at + 1], "/pp");
         let g = c.args.iter().position(|a| a == "-g").unwrap();
         assert!(c.args[g + 1].ends_with("p.c:7"), "{:?}", c.args);
+    }
+
+    #[test]
+    fn the_location_is_relative_under_the_cwd_and_absolute_elsewhere() {
+        let cwd = Path::new("/course");
+        assert_eq!(location(Path::new("/course/05.06l_pi/p.c"), Some(cwd), 6), "05.06l_pi/p.c:6");
+        assert_eq!(location(Path::new("/other/p.c"), Some(cwd), 1), "/other/p.c:1");
+        assert_eq!(location(Path::new("/course/a/p.c"), None, 2), "/course/a/p.c:2");
+        assert_eq!(location(Path::new("/course/a/p.c"), Some(cwd), 0), "a/p.c:1", "line is at least 1");
     }
 
     #[test]

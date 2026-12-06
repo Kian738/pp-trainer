@@ -5,7 +5,7 @@ use super::*;
 impl App {
     pub fn on_key(&mut self, key: Key) -> Vec<Effect> {
         let mut effects = self.handle_key(key);
-        effects.extend(self.take_prebuilds());
+        effects.extend(self.take_effects());
         effects
     }
 
@@ -17,9 +17,14 @@ impl App {
             self.help = false;
             return vec![];
         }
+        if self.list.is_some() {
+            return self.on_list_key(key);
+        }
         match key {
             Key::Quit => return self.quit(),
             Key::Help => self.help = true,
+            Key::List if !self.examples.is_empty() => self.open_list(),
+            Key::Pull => return vec![Effect::Pull],
             Key::PageDown if !self.examples.is_empty() => {
                 if self.idx + 1 < self.examples.len() {
                     self.goto(self.idx + 1);
@@ -55,6 +60,29 @@ impl App {
         vec![]
     }
 
+    /// While the list is open it takes every key: Enter goes to the example, Esc or Strg+L
+    /// closes it (Esc does not quit from there).
+    fn on_list_key(&mut self, key: Key) -> Vec<Effect> {
+        let Some(list) = self.list.as_mut() else { return vec![] };
+        match key {
+            Key::Quit | Key::List => self.list = None,
+            Key::Enter => {
+                let idx = list.selected();
+                self.list = None;
+                self.goto(idx);
+                return self.take_effects();
+            }
+            Key::Up => list.step(-1),
+            Key::Down => list.step(1),
+            Key::PageUp => list.page(-1),
+            Key::PageDown => list.page(1),
+            Key::Home => list.edge(false),
+            Key::End => list.edge(true),
+            _ => {}
+        }
+        vec![]
+    }
+
     /// The file in the editor, at the gap if it has one.
     fn edit(&self) -> Vec<Effect> {
         match self.current_path() {
@@ -78,6 +106,7 @@ impl App {
                     Some(f) => self.select_file(f),
                     None => self.grade(self.suggested()),
                 },
+                Key::Char('l') => self.open_list(),
                 // Typing again starts a new prediction for an experiment (not for a write task).
                 Key::Char(c) if !self.is_write() => {
                     self.input.clear();

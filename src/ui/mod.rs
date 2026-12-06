@@ -1,13 +1,17 @@
 //! Drawing. Named terminal colours only, so light and dark terminal themes both work.
 
 mod code;
+mod list;
 mod panel;
 mod result;
+pub mod start;
 mod task;
 mod wrap;
 
 use crate::app::{App, Key, Phase};
+use crate::editor;
 use crate::figures::Gallery;
+use crate::write_task;
 use crate::schedule::{self, Grade};
 use chrono::NaiveDate;
 use ratatui::Frame;
@@ -23,6 +27,8 @@ pub struct Hits {
     pub buttons: Vec<(Rect, Key)>,
     pub code: Rect,
     pub panel: Rect,
+    /// The example list's box while it is open (the wheel scrolls it, nothing else gets it).
+    pub list: Rect,
 }
 
 fn inside(r: Rect, x: u16, y: u16) -> bool {
@@ -36,6 +42,9 @@ impl Hits {
 
     /// The key a wheel turn at this point stands for: the pane under the pointer scrolls.
     pub fn wheel(&self, x: u16, y: u16, up: bool) -> Option<Key> {
+        if self.list.width > 0 {
+            return inside(self.list, x, y).then_some(if up { Key::Up } else { Key::Down });
+        }
         if inside(self.code, x, y) {
             Some(if up { Key::CodeUp } else { Key::CodeDown })
         } else if inside(self.panel, x, y) {
@@ -71,7 +80,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
     f.render_widget(Paragraph::new(progress_line(app, rows[0].width)), rows[0]);
     let mut hits = Hits::default();
     if app.phase == Phase::Done {
-        f.render_widget(Paragraph::new(Line::from(Span::styled(" pp", bold()))), rows[1]);
+        f.render_widget(Paragraph::new(Line::from(spans_done(app))), rows[1]);
         panel::done(f, app, rows[2]);
     } else {
         f.render_widget(Paragraph::new(title_line(app)), rows[1]);
@@ -84,6 +93,11 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         hits.panel = main[1];
     }
     footer(f, app, rows[3], &mut hits);
+    if let Some(ov) = &app.list {
+        hits.list = list::draw(f, ov, area);
+        hits.code = Rect::default();
+        hits.panel = Rect::default();
+    }
     if app.help {
         help(f, area);
     }
@@ -124,7 +138,31 @@ fn title_line(app: &App) -> Line<'static> {
     if let Some(n) = &app.notice {
         spans.push(Span::styled(format!("   {n}"), Style::default().fg(Color::Green)));
     }
+    spans.extend(repo_spans(app));
+    if let (Some(path), Some(_)) = (app.current_path(), app.file_name()) {
+        let line = if app.is_write() { write_task::edit_line(&app.code) } else { 1 };
+        let cwd = std::env::current_dir().ok();
+        spans.push(Span::styled(format!("   {}", editor::location(&path, cwd.as_deref(), line)), dim()));
+    }
     Line::from(spans)
+}
+
+/// Quiet while nothing is wrong: "neue Beispiele" until Strg+G pulls them; a refused pull in yellow.
+fn repo_spans(app: &App) -> Vec<Span<'static>> {
+    if let Some(m) = &app.repo.message {
+        vec![Span::styled(format!("   {m}"), Style::default().fg(Color::Yellow))]
+    } else if app.repo.news > 0 {
+        vec![Span::styled("   Kursrepo: neue Beispiele · Strg+G holt".to_string(), dim())]
+    } else {
+        vec![]
+    }
+}
+
+/// The second header line when no example is on screen.
+fn spans_done(app: &App) -> Vec<Span<'static>> {
+    let mut spans = vec![Span::styled(" pp", bold())];
+    spans.extend(repo_spans(app));
+    spans
 }
 
 /// "neu", "Wiederholung", "kommt in 3 Tagen wieder", "gewusst".
@@ -191,6 +229,10 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         }
         Phase::Done => put(f, vec![Span::styled("Esc", key), Span::raw("  beenden")], Some(Key::Quit), hits),
     }
+    // The list key is shown when the footer has room for it beside the F1 hint.
+    if area.width >= 90 && app.list.is_none() {
+        put(f, vec![Span::styled("Strg+L", key), Span::raw(" Liste")], Some(Key::List), hits);
+    }
     if let Some(h) = &app.hint {
         put(f, vec![Span::styled(h.clone(), dim())], None, hits);
     }
@@ -219,6 +261,8 @@ const HELP: &[(&str, &str)] = &[
     ("Strg+← →", "Wort springen (auch Alt+B / F)"),
     ("Strg+Rücktaste", "Wort löschen"),
     ("Strg+U", "Vorhersage leeren"),
+    ("Strg+L", "alle Beispiele · Enter öffnet"),
+    ("Strg+G", "neue Beispiele aus dem Kursrepo holen"),
     ("Speichern", "in VS Code: läuft sofort neu"),
     ("Esc", "beenden (alles ist gespeichert)"),
 ];
@@ -244,3 +288,5 @@ fn help(f: &mut Frame, area: Rect) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_list;

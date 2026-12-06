@@ -45,6 +45,10 @@ pub enum Key {
     BackTab,
     /// Ctrl+U.
     ClearLine,
+    /// Ctrl+L (also `l` on the result screen): the list of all examples.
+    List,
+    /// Ctrl+G: pull the new examples of the course repository.
+    Pull,
     /// Ctrl+E: open the file in the editor.
     Open,
     /// F2: jump to the next figure of the task.
@@ -67,6 +71,8 @@ pub enum Effect {
     Edit { path: PathBuf, line: usize },
     /// Open a figure in the system's viewer.
     Open(PathBuf),
+    /// `git pull --ff-only` in the course repository, in the background.
+    Pull,
     Quit,
 }
 
@@ -178,6 +184,16 @@ pub struct App {
     figure_next: usize,
     /// Files to compile ahead; handed out with the next effects.
     prebuilds: Vec<Job>,
+    /// Run inside VS Code's terminal: entering a write task opens its file (see `goto`).
+    pub vscode: bool,
+    /// Whether the `code` command works: `None` while the probe still runs. Set by the shell.
+    pub code_probe: Option<bool>,
+    /// The file of a write task is to be opened on this visit; taken once it can be.
+    auto_edit: bool,
+    /// The example list (Strg+L) while it is open.
+    pub list: Option<crate::list::Overlay>,
+    /// What the course repository says: new examples, a refused pull.
+    pub repo: crate::course::Repo,
     src: Box<dyn Source>,
     content_src: Box<dyn ContentSource>,
     store: Box<dyn Store>,
@@ -233,6 +249,11 @@ impl App {
             figure_cur: None,
             figure_next: 0,
             prebuilds: Vec::new(),
+            vscode: false,
+            code_probe: None,
+            auto_edit: false,
+            list: None,
+            repo: crate::course::Repo::default(),
             src,
             content_src,
             store,
@@ -312,6 +333,55 @@ impl App {
         if let Some(n) = schedule::next(&self.examples, &self.state.cards, self.today, Some(self.idx)) {
             self.queue_prebuild(n, 0);
         }
+        // Each visit to a write task opens its file once (VS Code only).
+        self.auto_edit = self.vscode && self.is_write();
+    }
+
+    /// Tells the app it runs in VS Code's terminal (or not). Entering a write task then opens
+    /// the file at the edit line; the visit that is on screen counts as entered.
+    pub fn set_vscode(&mut self, on: bool) {
+        self.vscode = on;
+        self.auto_edit = on && self.phase != Phase::Done && self.is_write();
+    }
+
+    /// Opens the example list (Strg+L), with the cursor on the example on screen.
+    pub fn open_list(&mut self) {
+        if self.examples.is_empty() {
+            return;
+        }
+        let items = self
+            .examples
+            .iter()
+            .enumerate()
+            .map(|(idx, e)| {
+                let code = e.files.first().map(|f| self.src.read(&e.name, f).unwrap_or_default()).unwrap_or_default();
+                let task = self.content_src.get(&e.name).map(|c| c.task).unwrap_or_default();
+                crate::list::Item {
+                    idx,
+                    chapter: e.chapter,
+                    name: e.label.clone(),
+                    label: e.topic.clone(), // number, then the folder's topic
+                    state: crate::list::state_word(self.state.cards.get(&e.name), self.today),
+                    mode: crate::list::mode_word(crate::write_task::is_write_task(&code, &task)),
+                }
+            })
+            .collect();
+        self.list = Some(crate::list::Overlay::new(items, self.idx));
+    }
+
+    /// Effects the shell must run now: prebuilds, and the file of a write task once VS Code's
+    /// `code` command is known to work. Waits (keeps the visit) while the probe runs.
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        let mut fx = self.take_prebuilds();
+        if self.auto_edit && self.code_probe.is_some() {
+            self.auto_edit = false;
+            if self.code_probe == Some(true)
+                && let Some(path) = self.current_path()
+            {
+                fx.push(Effect::Edit { path, line: write_task::edit_line(&self.code) });
+            }
+        }
+        fx
     }
 
     fn queue_prebuild(&mut self, example: usize, file: usize) {
@@ -383,3 +453,5 @@ mod view;
 mod tests;
 #[cfg(test)]
 mod tests_ux;
+#[cfg(test)]
+mod tests_list;

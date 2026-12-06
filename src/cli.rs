@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 const USAGE: &str = "Aufruf: pp <Kursordner>";
 
 /// The course folder: the argument, else the current folder (or its parent, when he starts pp
-/// inside an example), else the one from last time. Errors name the path as he typed it.
-pub fn find_root(arg: Option<&str>, cwd: &Path, last: Option<PathBuf>) -> Result<PathBuf, String> {
+/// inside an example), else the one from last time, else the default clone folder. Errors name
+/// the path as he typed it.
+pub fn find_root(arg: Option<&str>, cwd: &Path, last: Option<PathBuf>, default: Option<PathBuf>) -> Result<PathBuf, String> {
     if let Some(given) = arg {
         let path = Path::new(given);
         if !path.is_dir() {
@@ -23,7 +24,7 @@ pub fn find_root(arg: Option<&str>, cwd: &Path, last: Option<PathBuf>) -> Result
             Err(format!("{given} enthält keine Beispiele (Ordner wie 04.05a_name mit .c-Dateien). {USAGE}"))
         };
     }
-    let candidates = [Some(cwd.to_path_buf()), cwd.parent().map(Path::to_path_buf), last];
+    let candidates = [Some(cwd.to_path_buf()), cwd.parent().map(Path::to_path_buf), last, default];
     candidates
         .into_iter()
         .flatten()
@@ -73,7 +74,7 @@ mod tests {
 
     #[test]
     fn a_missing_folder_is_named_as_given() {
-        let e = find_root(Some("no/such\\dir"), Path::new("."), None).unwrap_err();
+        let e = find_root(Some("no/such\\dir"), Path::new("."), None, None).unwrap_err();
         assert_eq!(e, "Ordner nicht gefunden: no/such\\dir");
     }
 
@@ -81,7 +82,7 @@ mod tests {
     fn a_folder_without_examples_says_what_is_expected() {
         let d = tmp("empty");
         let given = d.to_string_lossy().into_owned();
-        let e = find_root(Some(&given), Path::new("."), None).unwrap_err();
+        let e = find_root(Some(&given), Path::new("."), None, None).unwrap_err();
         assert!(e.starts_with(&format!("{given} enthält keine Beispiele (Ordner wie 04.05a_name mit .c-Dateien)")), "{e}");
         assert!(e.ends_with("Aufruf: pp <Kursordner>"));
     }
@@ -90,12 +91,23 @@ mod tests {
     fn a_course_folder_is_found_from_the_argument_or_the_cwd() {
         let d = tmp("course");
         std::fs::create_dir_all(d.join("04.05a_main")).unwrap();
-        let by_arg = find_root(Some(&d.to_string_lossy()), Path::new("."), None).unwrap();
+        let by_arg = find_root(Some(&d.to_string_lossy()), Path::new("."), None, None).unwrap();
         assert!(by_arg.ends_with(d.file_name().unwrap()));
         let inside = d.join("04.05a_main");
-        assert_eq!(find_root(None, &inside, None).unwrap(), d, "starting inside an example finds the course");
-        assert!(find_root(None, &tmp("nothing"), None).unwrap_err().starts_with("Kein Kursordner gefunden"));
-        assert_eq!(find_root(None, &tmp("nothing2"), Some(d.clone())).unwrap(), d, "last time");
+        assert_eq!(find_root(None, &inside, None, None).unwrap(), d, "starting inside an example finds the course");
+        assert!(find_root(None, &tmp("nothing"), None, None).unwrap_err().starts_with("Kein Kursordner gefunden"));
+        assert_eq!(find_root(None, &tmp("nothing2"), Some(d.clone()), None).unwrap(), d, "last time");
+    }
+
+    #[test]
+    fn the_default_clone_folder_is_the_last_candidate() {
+        let d = tmp("default");
+        std::fs::create_dir_all(d.join("04.05a_main")).unwrap();
+        let found = find_root(None, &tmp("elsewhere"), None, Some(d.clone())).unwrap();
+        assert_eq!(found, d, "a course in the default folder is used without asking");
+        let last = tmp("last");
+        std::fs::create_dir_all(last.join("04.05a_main")).unwrap();
+        assert_eq!(find_root(None, &tmp("elsewhere2"), Some(last.clone()), Some(d)).unwrap(), last, "last time wins");
     }
 
     #[test]

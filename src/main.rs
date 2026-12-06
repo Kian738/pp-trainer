@@ -8,7 +8,7 @@ use pp::figures::Gallery;
 use pp::session::FileMarker;
 use pp::state::{self, JsonStore, Store};
 use pp::term::Env;
-use pp::{cli, editor, keys, ui, watch};
+use pp::{cli, course, editor, keys, start, ui, watch};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseButton, MouseEventKind};
 use ratatui::crossterm::{execute, terminal};
 use std::path::{Path, PathBuf};
@@ -40,8 +40,17 @@ fn run() -> Result<(), String> {
     let home = state::home();
     let store = JsonStore::in_home(&home);
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let root = cli::find_root(arg.as_deref(), &cwd, store.load().root)?;
+    let root = match cli::find_root(arg.as_deref(), &cwd, store.load().root, Some(course::default_dir())) {
+        Ok(root) => root,
+        // No course and no argument: offer to clone it (Esc quits).
+        Err(_) if arg.is_none() => match start::clone_screen(course::default_dir()).map_err(|e| e.to_string())? {
+            Some(root) => root,
+            None => return Ok(()),
+        },
+        Err(e) => return Err(e),
+    };
     let dirs = cli::content_dirs(std::env::var_os("PP_CONTENT").map(PathBuf::from), &home);
+    let env = Env::from_process();
     let mut app = App::new(
         Box::new(FsSource::new(&root)),
         Box::new(FsContent { dirs }),
@@ -51,6 +60,7 @@ fn run() -> Result<(), String> {
     )
     .map_err(|e| format!("{}: {e}", root.display()))?;
     app.state.root = Some(root.clone());
+    app.set_vscode(env.in_vscode());
 
     let build = exec::build_dir(&home);
     let mut pool = Pool::start(build);
@@ -58,6 +68,7 @@ fn run() -> Result<(), String> {
     // Without a watcher pp still works; saves just do not rerun.
     let _watcher = watch::start(&root, ev_tx).ok();
     editor::probe_code();
+    let repo = RepoJobs::start(root.clone());
 
     let mouse = std::env::var_os("PP_NO_MOUSE").is_none_or(|v| v.is_empty());
     let mut term = ratatui::init();
@@ -66,11 +77,10 @@ fn run() -> Result<(), String> {
     }
     // Raw mode is on and nothing has been read yet: the one moment to ask the terminal.
     let asked = Instant::now();
-    let env = Env::from_process();
     let mut gallery = Gallery::detect(&env);
     let detect = asked.elapsed();
     app.graphics = gallery.active();
-    let result = event_loop(&mut term, &mut app, &mut gallery, &env, &root, &mut pool, &ev_rx);
+    let result = event_loop(&mut term, &mut app, &mut gallery, &env, &repo, &mut pool, &ev_rx);
     if mouse {
         let _ = execute!(std::io::stdout(), DisableMouseCapture);
     }
@@ -80,6 +90,34 @@ fn run() -> Result<(), String> {
         eprintln!("pp: Bildabfrage {} ms, Abbildungen {}", detect.as_millis(), if gallery.active() { "inline" } else { "extern" });
     }
     result
+}
+
+/// The course repository's background git work: a fetch at start, pulls on Strg+G. Results come
+/// back on `rx` and are handed to the app by the event loop.
+struct RepoJobs {
+    root: PathBuf,
+    tx: Sender<course::RepoMsg>,
+    rx: Receiver<course::RepoMsg>,
+}
+
+impl RepoJobs {
+    fn start(root: PathBuf) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let (news_tx, dir) = (tx.clone(), root.clone());
+        // Offline or slow, the fetch gives up quietly (see `course::FETCH_TIMEOUT`).
+        std::thread::spawn(move || {
+            let n = course::news(&course::SystemGit, &dir);
+            let _ = news_tx.send(course::RepoMsg::News(n));
+        });
+        RepoJobs { root, tx, rx }
+    }
+
+    fn pull(&self) {
+        let (tx, dir) = (self.tx.clone(), self.root.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(course::RepoMsg::Pulled(course::pull(&course::SystemGit, &dir)));
+        });
+    }
 }
 
 /// The two background threads. If one dies (a panic in gcc handling, say) it is started again
@@ -161,19 +199,21 @@ fn event_loop(
     app: &mut App,
     gallery: &mut Gallery,
     env: &Env,
-    root: &Path,
+    repo: &RepoJobs,
     pool: &mut Pool,
     fs_events: &Receiver<notify::Event>,
 ) -> Result<(), String> {
     let err = |e: std::io::Error| e.to_string();
+    let root: &Path = &repo.root;
     let mut hits = ui::Hits::default();
     let mut batch: Vec<notify::Event> = Vec::new();
     let mut last_fs = Instant::now();
     let mut tip_offered = false;
-    // The first example is shown before the loop starts.
-    let mut effects = app.take_prebuilds();
+    // The first example is shown before the loop starts (its VS Code open waits for the probe).
+    let mut effects = app.take_effects();
     loop {
         app.today = chrono::Local::now().date_naive();
+        app.code_probe = editor::has_code();
         if !tip_offered && let Some(found) = editor::has_code() {
             tip_offered = true;
             app.offer_vscode_tip(env.in_vscode(), found);
@@ -218,6 +258,10 @@ fn event_loop(
                 effects.extend(app.on_changes(&changes, structure));
             }
         }
+        while let Ok(msg) = repo.rx.try_recv() {
+            app.on_repo(msg);
+        }
+        effects.extend(app.take_effects());
         for fx in std::mem::take(&mut effects) {
             match fx {
                 Effect::Quit => return Ok(()),
@@ -229,6 +273,7 @@ fn event_loop(
                 }
                 Effect::Edit { path, line } => editor::open_file(root, &path, line),
                 Effect::Open(path) => editor::open_external(&path),
+                Effect::Pull => repo.pull(),
             }
         }
     }
