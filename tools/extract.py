@@ -1,0 +1,944 @@
+#!/usr/bin/env python3
+"""Extract the course script PDFs into the markup of docs/content-format.md.
+
+Run: uv run --with pymupdf python tools/extract.py [--pdfs DIR] [--content DIR] [--debug-page N]
+
+Contains no course text. Reads the 4 PDFs, writes content/script.md and rewrites
+`task`, `explain`, `line`, `before` of every content/*.json (other keys untouched).
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import statistics
+import sys
+import warnings
+from collections import Counter, defaultdict
+
+warnings.filterwarnings("ignore")
+import fitz  # noqa: E402
+
+PDF_FIRST_PAGE = {"4034244": 69, "4042630": 112, "4049580": 134, "4055372": 157}
+GRAY_BOX = 0.98
+CW = 5.208  # monospace column width at 8.7 pt
+H_SIZES = {17.9: "h1", 13.9: "h2", 12.0: "h3"}
+SUP = str.maketrans("0123456789+-=()n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ")
+PROMPT = re.compile(r"^[\w.\-]+@[\w.\-~]+:\S*\$(\s|$)")  # `~` tolerates the PDF typo `host~:/path`
+LABEL = re.compile(r"^(\d{2}\.\d{2}|\d{3})\s*([a-z])\)?$")
+TERMINAL = ".!?:;)”“\""
+FIG_FONTS = ("HelveticaNeue", "LMSans")
+WORDCH = "A-Za-zÀ-ɏ0-9_"
+
+
+def log(*a):
+    print(*a, file=sys.stderr)
+
+
+# ----------------------------------------------------------------------------- loading
+def load_pdfs(pdfdir):
+    """printed page -> (doc, index); later PDF wins."""
+    pages = {}
+    order = []
+    for f in sorted(glob.glob(os.path.join(pdfdir, "*.pdf"))):
+        m = re.search(r"mdl_ct_(\d+)_", os.path.basename(f))
+        order.append((PDF_FIRST_PAGE[m.group(1)], f))
+    order.sort()
+    problems = []
+    for first, f in order:
+        doc = fitz.open(f)
+        for i, pg in enumerate(doc):
+            printed = first + i
+            seen = header_page_number(pg)
+            if seen != printed:
+                problems.append((os.path.basename(f), i, printed, seen))
+            pages[printed] = (doc, i)
+    return pages, problems
+
+
+def header_page_number(pg):
+    for b in pg.get_text("dict")["blocks"]:
+        if b["type"] != 0:
+            continue
+        for l in b["lines"]:
+            if l["bbox"][3] < 90:
+                for s in l["spans"]:
+                    t = s["text"].strip()
+                    if t.isdigit():
+                        return int(t)
+    return None
+
+
+# ----------------------------------------------------------------------------- spans
+class Span:
+    __slots__ = ("x0", "y0", "x1", "y1", "base", "font", "size", "flags", "color", "text")
+
+    def __init__(self, s):
+        self.x0, self.y0, self.x1, self.y1 = s["bbox"]
+        self.base = s["origin"][1]
+        self.font = s["font"]
+        self.size = round(s["size"], 1)
+        self.flags = s["flags"]
+        self.color = s["color"]
+        self.text = s["text"].replace("", "≤").replace("⇡", "π")
+
+    @property
+    def cy(self):
+        return (self.y0 + self.y1) / 2
+
+    @property
+    def cx(self):
+        return (self.x0 + self.x1) / 2
+
+    @property
+    def sup(self):
+        return (bool(self.flags & 1) and self.size <= 8.5) or self.sub
+
+    @property
+    def sub(self):
+        return self.font.startswith("LMSans8") and self.text.strip().isalpha()
+
+    @property
+    def bold(self):
+        return "Bold" in self.font
+
+    @property
+    def figfont(self):
+        f = self.font
+        if f.startswith(FIG_FONTS):
+            return True
+        return f.startswith("Menlo") and self.size not in (8.7, 9.5)
+
+
+def page_spans(pg):
+    out = []
+    for b in pg.get_text("dict")["blocks"]:
+        if b["type"] != 0:
+            continue
+        for l in b["lines"]:
+            for s in l["spans"]:
+                if s["text"] != "":
+                    out.append(Span(s))
+    return out
+
+
+def is_box_fill(d):
+    f = d.get("fill")
+    return bool(f) and all(abs(c - GRAY_BOX) < 0.011 for c in f) and d["rect"].width > 100 and d["rect"].height < 40
+
+
+# ----------------------------------------------------------------------------- boxes
+def build_boxes(pg):
+    rows = sorted((d["rect"] for d in pg.get_drawings() if is_box_fill(d)), key=lambda r: r.y0)
+    boxes = []
+    for r in rows:
+        if boxes and abs(r.y0 - boxes[-1]["rows"][-1].y1) < 1.5 and abs(r.x0 - boxes[-1]["rows"][-1].x0) < 1:
+            boxes[-1]["rows"].append(r)
+        else:
+            boxes.append({"rows": [r]})
+    for b in boxes:
+        b["y0"] = b["rows"][0].y0
+        b["y1"] = b["rows"][-1].y1
+        b["x0"] = b["rows"][0].x0
+        b["x1"] = max(r.x1 for r in b["rows"])
+    return boxes
+
+
+def fill_box(box, spans):
+    x0 = box["x0"]
+    nrows = len(box["rows"])
+    cells = [[] for _ in range(nrows)]
+    nums = [None] * nrows
+    taken = []
+    for s in spans:
+        if not (box["y0"] - 1 <= s.cy <= box["y1"] + 1) or s.x0 < x0 - 16:
+            continue
+        taken.append(s)
+        k = min(range(nrows), key=lambda i: abs((box["rows"][i].y0 + box["rows"][i].y1) / 2 - s.cy))
+        if s.size == 6.0 and s.x1 <= x0 + 1 and s.text.strip().isdigit():
+            nums[k] = s.text.strip()
+        elif s.x0 >= x0 - 2:
+            cells[k].append(s)
+    rowinfo = []
+    for k in range(nrows):
+        line = ""
+        comment_at = None
+        for s in sorted(cells[k], key=lambda s: s.x0):
+            col = round((s.x0 - x0) / CW)
+            if col < len(line):
+                col = len(line)
+            line += " " * (col - len(line))
+            if comment_at is None and s.color == 0xB2B2B2 and s.text.lstrip().startswith("#"):
+                comment_at = len(line) + (len(s.text) - len(s.text.lstrip()))
+            line += s.text
+        rowinfo.append({"num": nums[k], "text": line.replace("⏎", " "), "comment_at": comment_at})
+    box["rowinfo"] = rowinfo
+    return taken
+
+
+def box_lines(box):
+    """logical lines of a box, continuation rows merged; classify sh / c."""
+    sh = any(PROMPT.match(r["text"].strip()) for r in box["rowinfo"] if r["text"].strip())
+    lines = []
+    for r in box["rowinfo"]:
+        txt = r["text"]
+        if not txt.strip():
+            if r["num"] is not None:
+                lines.append("")
+            continue
+        if r["num"] is None and lines:
+            cont = txt.strip()
+            prev = lines[-1]
+            if sh and cont.startswith("#") and " #" not in prev.split("$", 1)[-1]:
+                lines[-1] = prev.rstrip() + "  " + cont
+            else:
+                lines[-1] = prev.rstrip() + " " + cont
+            continue
+        if sh and r["comment_at"] is not None:
+            ca = r["comment_at"]
+            txt = txt[:ca].rstrip() + "  " + txt[ca:]
+        lines.append(txt.rstrip())
+    while lines and lines[-1] == "":
+        lines.pop()
+    box["lines"] = lines
+    box["type"] = "sh" if sh else "c"
+    box["empty"] = not any(l.strip() for l in lines)
+    return box
+
+
+# ----------------------------------------------------------------------------- tables / figures
+def find_tables(pg, boxes, spans, figrects=()):
+    out = []
+    try:
+        tabs = pg.find_tables()
+    except Exception:
+        return out
+    for t in tabs.tables:
+        bb = fitz.Rect(t.bbox)
+        rows = t.extract()
+        if len(rows) == 2 and len(rows[0]) >= 2:
+            cols = [(c or "").split(chr(10)) for c in rows[1]]
+            if len(cols[0]) > 1 and len({len(c) for c in cols}) == 1:
+                rows = [rows[0]] + [[c[i] for c in cols] for i in range(len(cols[0]))]
+        if len(rows) < 2 or len(rows[0]) < 2:
+            continue
+        if any(not (bb & fr).is_empty and (bb & fr).get_area() > 0.3 * bb.get_area() for fr in figrects):
+            continue
+        bad = False
+        for b in boxes:
+            br = fitz.Rect(b["x0"], b["y0"], b["x1"], b["y1"])
+            inter = bb & br
+            if not inter.is_empty and inter.get_area() > 0.2 * min(bb.get_area(), br.get_area()):
+                bad = True
+        if bad:
+            continue
+        inside = [s for s in spans if bb.x0 - 1 <= s.cx <= bb.x1 + 1 and bb.y0 - 1 <= s.cy <= bb.y1 + 1]
+        if not inside:
+            continue
+        figchars = sum(len(s.text) for s in inside if s.font.startswith(("CM", "LM")))
+        if figchars / (sum(len(s.text) for s in inside) or 1) > 0.2:
+            continue
+        nonempty = sum(1 for r in rows for c in r if c and c.strip())
+        if nonempty / sum(len(r) for r in rows) < 0.5:
+            continue
+        out.append({"bbox": bb, "rows": rows})
+    return out
+
+
+def figure_clusters(pg):
+    dr = [d for d in pg.get_drawings() if not is_box_fill(d)]
+    dr = [d for d in dr if not (abs(d["rect"].width - 17) < 1 and abs(d["rect"].height - 17) < 1)]
+    dr = [d for d in dr if d["rect"].height > 0.3 or d["rect"].width > 0.3]
+    if not dr:
+        return []
+    return [c for c in pg.cluster_drawings(drawings=dr) if c.width > 40 and c.height > 25]
+
+
+# ----------------------------------------------------------------------------- text lines
+def sup_text(t):
+    t = t.strip()
+    if t.isalpha():
+        return t
+    if all(c in "0123456789+-=()n" for c in t):
+        return t.translate(SUP)
+    return "^" + t
+
+
+def make_line(sp):
+    out = ""
+    prev = None
+    for s in sorted(sp, key=lambda s: s.x0):
+        t = sup_text(s.text) if s.sup else s.text
+        if prev is not None and not s.sup:
+            gap = s.x0 - prev.x1
+            if gap > 1.2 and not out.endswith(" ") and not t.startswith(" "):
+                out += " "
+        out += t
+        prev = s
+    return re.sub(r"[ \t]+", " ", out).strip()
+
+
+def group_lines(spans):
+    main = sorted((s for s in spans if not s.sup), key=lambda s: (s.base, s.x0))
+    groups = []
+    for s in main:
+        if groups and abs(groups[-1]["base"] - s.base) <= 2.2:
+            groups[-1]["sp"].append(s)
+        else:
+            groups.append({"base": s.base, "sp": [s]})
+    for s in (s for s in spans if s.sup):
+        near = [g for g in groups if abs(g["base"] - s.base) <= 9]
+        adj = [g for g in near if any(not m.sup and -3 <= s.x0 - m.x1 <= 2 for m in g["sp"])]
+        best = min(adj or near or groups, key=lambda g: abs(g["base"] - s.base), default=None)
+        if best and abs(best["base"] - s.base) <= 9:
+            best["sp"].append(s)
+        else:
+            groups.append({"base": s.base, "sp": [s]})
+    for g in groups:
+        g["base"] = statistics.median([s.base for s in g["sp"] if not s.sup] or [g["base"]])
+        g["x0"] = min(s.x0 for s in g["sp"])
+        g["x1"] = max((s.x1 for s in g["sp"] if not s.sup), default=g["x0"])
+        g["text"] = make_line(g["sp"])
+        vis = [s for s in g["sp"] if not s.sup and s.text.strip()]
+        g["size"] = max((s.size for s in vis), default=10.9)
+        g["first"] = min(g["sp"], key=lambda s: s.x0)
+        g["bold"] = bool(vis) and all(s.bold for s in vis)
+        g["y0"] = min(s.y0 for s in g["sp"])
+    groups.sort(key=lambda g: g["base"])
+    return [g for g in groups if g["text"]]
+
+
+# ----------------------------------------------------------------------------- page parse
+def parse_page(printed, doc, idx, figdefs, report):
+    pg = doc[idx]
+    margin = 99.0 if printed % 2 else 71.0
+    spans = [s for s in page_spans(pg) if s.cy >= 90]
+    boxes = build_boxes(pg)
+    taken = set()
+    for b in boxes:
+        for s in fill_box(b, spans):
+            taken.add(id(s))
+        box_lines(b)
+    free = [s for s in spans if id(s) not in taken]
+    tabs = find_tables(pg, boxes, free, [fitz.Rect(*fd["box"]) for fd in figdefs])
+    tab_rects = [t["bbox"] for t in tabs]
+    regions = []
+    for c in figure_clusters(pg):
+        if any(not (c & t).is_empty and (c & t).get_area() > 0.5 * c.get_area() for t in tab_rects):
+            continue
+        regions.append({"rect": c, "file": None, "cap": ""})
+    for fd in figdefs:
+        r = fitz.Rect(*fd["box"])
+        hit = None
+        for g in regions:
+            inter = g["rect"] & r
+            if g["file"] is None and not inter.is_empty and inter.get_area() > 0.3 * min(g["rect"].get_area(), r.get_area()):
+                hit = g
+                break
+        if hit:
+            hit["rect"] = hit["rect"] | r
+            hit["file"], hit["cap"] = fd["file"], fd.get("caption", "")
+        else:
+            regions.append({"rect": r, "file": fd["file"], "cap": fd.get("caption", "")})
+    labels, rest = [], []
+    for s in free:
+        if s.x0 < margin - 10:
+            t = s.text.strip()
+            m = LABEL.match(t)
+            if m:
+                labels.append({"text": t, "key": m.group(1) + m.group(2), "y": s.cy})
+            elif t not in ("M", "C", ""):
+                report["margin_other"].append((printed, t))
+            continue
+        rest.append(s)
+    left = []
+    for s in rest:
+        if any(t.x0 - 1 <= s.cx <= t.x1 + 1 and t.y0 - 1 <= s.cy <= t.y1 + 1 for t in tab_rects):
+            continue
+        if any(g["rect"].x0 - 2 <= s.cx <= g["rect"].x1 + 2 and g["rect"].y0 - 2 <= s.cy <= g["rect"].y1 + 2 for g in regions):
+            continue
+        left.append(s)
+    stray = [s for s in left if s.figfont and not s.sub]
+    if stray:
+        report["stray_fig"][printed] = (len(stray), stray[0].text[:20])
+        left = [s for s in left if not s.figfont or s.sub]
+    nfig = 0
+    for g in regions:
+        if g["file"] is None:
+            report["dropped_figs"].append(printed)
+            nfig += 1
+            g["file"] = f"fig-p{printed}-{nfig}.png"
+            g["cap"] = f"Abbildung S. {printed}"
+            report["render"].append((doc, idx, g["rect"], g["file"]))
+    lines = group_lines(left)
+    stream = [{"y": b["y0"], "k": "box", "box": b} for b in boxes]
+    stream += [{"y": t["bbox"].y0, "k": "table", "t": t} for t in tabs]
+    stream += [{"y": g["rect"].y0, "k": "fig", "g": g} for g in regions]
+    stream += [{"y": ln["y0"], "k": "line", "ln": ln} for ln in lines]
+    stream.sort(key=lambda e: (e["y"], e["k"] != "fig"))
+    blocks = []
+    cur = None
+    prev_base = None
+
+    def flush():
+        nonlocal cur
+        if cur:
+            blocks.append(cur)
+        cur = None
+
+    for e in stream:
+        k = e["k"]
+        if k != "line":
+            flush()
+            prev_base = None
+            if k == "box":
+                blocks.append({"k": "box", "box": e["box"], "y": e["y"]})
+            elif k == "table":
+                blocks.append({"k": "table", "rows": e["t"]["rows"], "y": e["y"]})
+            elif e["g"]["file"]:
+                blocks.append({"k": "fig", "file": e["g"]["file"], "cap": e["g"]["cap"], "y": e["y"]})
+            continue
+        ln = e["ln"]
+        txt = ln["text"]
+        fs = ln["first"]
+        hk = None
+        if ln["bold"] and fs.bold:
+            for sz, kk in H_SIZES.items():
+                if abs(ln["size"] - sz) < 0.35:
+                    hk = kk
+        gap = ln["base"] - prev_base if prev_base is not None else 999
+        if hk:
+            if cur and cur["k"] == hk and gap < 22:
+                cur["lines"].append(txt)
+            else:
+                flush()
+                cur = {"k": hk, "lines": [txt], "y": ln["y0"]}
+        else:
+            small = ln["size"] < 10.2
+            is_bullet = txt.startswith("•")
+            letter = re.match(r"^[a-z]\)(\s|$)", txt) is not None
+            newpara = (cur is None or cur["k"] in ("h1", "h2", "h3") or gap > 21 or is_bullet or letter
+                       or small != cur.get("small", False) or (cur.get("k") == "p" and cur.get("end")))
+            if newpara:
+                flush()
+                cur = {"k": "bullet" if is_bullet else ("fn" if small else "p"), "lines": [], "y": ln["y0"],
+                       "small": small, "indent": ln["x0"] - margin}
+                if is_bullet:
+                    txt = txt.lstrip("•").strip()
+            cur["lines"].append(txt)
+            if cur["k"] == "p" and re.search(r"[.:!?][”’)\"]?$", txt) and ln["x1"] < margin + 425 - 2 * 10.9:
+                cur["end"] = True
+        prev_base = ln["base"]
+    flush()
+    return {"printed": printed, "blocks": blocks, "labels": labels}
+
+
+# ----------------------------------------------------------------------------- text assembly
+def build_vocab(pages, extra_texts):
+    voc = set()
+    for p in pages:
+        for b in p["blocks"]:
+            if b["k"] in ("p", "bullet", "fn", "h1", "h2", "h3"):
+                for ln in b["lines"]:
+                    for w in re.findall(rf"[{WORDCH}]+(?:-[{WORDCH}]+)*", ln[:-1] if ln.endswith("-") else ln):
+                        voc.add(w)
+    for t in extra_texts:
+        for w in re.findall(rf"[{WORDCH}]+(?:-[{WORDCH}]+)*", t):
+            voc.add(w)
+    return voc
+
+
+def join_lines(lines, voc):
+    out = ""
+    for ln in lines:
+        ln = ln.strip()
+        if not out:
+            out = ln
+            continue
+        left = re.search(rf"([{WORDCH}\-]*[{WORDCH}])-$", out)
+        right = re.match(rf"([{WORDCH}]+(?:-[{WORDCH}]+)*)", ln)
+        if left and right:
+            l, r = left.group(1), right.group(1)
+            if r in ("und", "oder", "bzw", "sowie"):
+                out = out + " " + ln
+            elif l + r in voc:
+                out = out[:-1] + ln
+            elif l + "-" + r in voc:
+                out = out + ln
+            elif r[0].isupper() or r[0].isdigit():
+                out = out + ln
+            else:
+                out = out[:-1] + ln
+        else:
+            out = out + " " + ln
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def assemble(pages, voc, report):
+    out = []
+    pending = []
+    for p in pages:
+        out.append({"k": "page", "n": p["printed"]})
+        for bi, b in enumerate(p["blocks"]):
+            k = b["k"]
+            if k in ("p", "bullet", "fn"):
+                nb = {"k": k, "raw": b["lines"]}
+                if bi == 0 and k in ("p", "bullet"):
+                    prevb = out[-2] if len(out) >= 2 else None
+                    if prevb and prevb["k"] in ("p", "bullet"):
+                        pt = join_lines(prevb["raw"], voc)
+                        cont = False
+                        if k == "p" and b["indent"] >= 15 and prevb["k"] == "bullet":
+                            cont = True
+                        elif k == "p" and not re.match(r"^[a-z]\)(\s|$)", b["lines"][0]) \
+                                and (pt[-1:] not in TERMINAL or pt.endswith("-")):
+                            cont = True
+                        if cont:
+                            prevb["raw"] = prevb["raw"] + b["lines"]
+                            report["crosspage"].append(p["printed"])
+                            continue
+                out.append(nb)
+            elif k in ("h1", "h2", "h3"):
+                out.append({"k": k, "raw": b["lines"]})
+            elif k == "table":
+                out.append({"k": "table", "rows": b["rows"], "printed": p["printed"]})
+            elif k == "fig":
+                out.append({"k": "fig", "file": b["file"], "cap": b["cap"]})
+            elif k == "box":
+                out.append({"k": "box", "box": b["box"], "y": b["y"], "printed": p["printed"], "ex": None})
+        boxes = [x for x in out if x["k"] == "box" and x["printed"] == p["printed"]]
+        for lab in p["labels"]:
+            cands = []
+            for x in boxes:
+                bx = x["box"]
+                d = 0 if bx["y0"] - 4 <= lab["y"] <= bx["y1"] + 4 else min(abs(lab["y"] - bx["y0"]), abs(lab["y"] - bx["y1"]))
+                cands.append((d, x))
+            cands.sort(key=lambda c: c[0])
+            if cands and cands[0][0] <= 30:
+                x = cands[0][1]
+                if x["ex"]:
+                    report["label_dup"].append((lab["key"], x["ex"]))
+                else:
+                    x["ex"] = lab["key"]
+            else:
+                report["label_nobox"].append((p["printed"], lab["key"]))
+                pending.append((len(out), p["printed"], lab["key"]))
+    for idx, pn, key in reversed(pending):
+        while idx < len(out) and (out[idx]["k"] == "page" or (out[idx]["k"] == "p" and out[idx]["raw"][0].startswith("?"))):
+            idx += 1
+        empty = {"empty": True, "type": "c", "lines": [], "y0": 0, "y1": 0, "x0": 0, "x1": 0}
+        out.insert(idx, {"k": "box", "box": empty, "y": 0, "printed": pn, "ex": key, "synthetic": True})
+    return out
+
+
+def table_md(rows, voc):
+    cleaned = []
+    for r in rows:
+        cells = [join_lines((c or "").split("\n"), voc).replace("|", "\\|") for c in r]
+        if len(cleaned) > 1 and not cells[0] and any(cells[1:]):
+            prev = cleaned[-1]
+            for i, c in enumerate(cells):
+                if c:
+                    prev[i] = (prev[i] + " " + c).strip()
+            continue
+        cleaned.append(cells)
+    n = max(len(r) for r in cleaned)
+    cleaned = [r + [""] * (n - len(r)) for r in cleaned]
+    lines = ["| " + " | ".join(cleaned[0]) + " |", "|" + "|".join(["---"] * n) + "|"]
+    lines += ["| " + " | ".join(r) + " |" for r in cleaned[1:]]
+    return lines
+
+
+def render(blocks, voc, id_for_key):
+    """-> script lines; fills b['s'], b['e'] (line range) on every block."""
+    lines = []
+    for b in blocks:
+        k = b["k"]
+        body = []
+        if k == "page":
+            body = [f"@page {b['n']}"]
+        elif k in ("h1", "h2", "h3"):
+            b["text"] = join_lines(b["raw"], voc)
+            body = [{"h1": "# ", "h2": "## ", "h3": "### "}[k] + b["text"]]
+        elif k in ("p", "fn"):
+            b["text"] = join_lines(b["raw"], voc)
+            body = [b["text"]]
+        elif k == "bullet":
+            b["text"] = join_lines(b["raw"], voc)
+            body = ["• " + b["text"]]
+        elif k == "table":
+            body = table_md(b["rows"], voc)
+        elif k == "fig":
+            body = [("@fig " + b["file"] + (" " + b["cap"] if b["cap"] else ""))]
+        elif k == "box":
+            bx = b["box"]
+            if b["ex"]:
+                body.append("@ex " + id_for_key[b["ex"]])
+            elif bx["empty"]:
+                b["s"] = b["e"] = len(lines)
+                b["dropped"] = True
+                continue
+            body.append("```" + bx["type"])
+            body += [] if bx["empty"] else bx["lines"]
+            body.append("```")
+        if lines:
+            lines.append("")
+        b["s"] = len(lines)
+        lines += body
+        b["e"] = len(lines)
+    return lines
+
+
+# ----------------------------------------------------------------------------- segmentation
+def sec_num(s):
+    m = re.match(r"^(\d+(?:\.\d+)*)\s", s)
+    return m.group(1) if m else None
+
+
+def norm_title(s):
+    s = re.sub(r"^\d+(?:\.\d+)*\s+", "", s)
+    s = s.replace("–", "-").replace("—", "-")
+    return re.sub(r"\s+", " ", s).strip().casefold()
+
+
+def is_cand(b):
+    return b["k"] in ("h1", "h2", "h3") or (b["k"] == "p" and re.match(r"^[a-z]\) ", b["text"]) is not None)
+
+
+def segment(blocks, lines, exs, report):
+    """exs: list of dicts (in script order) with id, section, bi (block index of own listing)."""
+    n = len(blocks)
+    res = {}
+
+    def adj(j, lo):
+        while j - 1 >= lo and blocks[j - 1]["k"] == "page":
+            j -= 1
+        return j
+
+    def slice_text(a, b):
+        txt = "\n".join(lines[a:b]).strip("\n")
+        if all(l.strip() == "" or l.startswith("@page ") for l in txt.split("\n")):
+            return ""
+        return txt
+
+    for i, ex in enumerate(exs):
+        L = ex["bi"]
+        prevL = exs[i - 1]["bi"] if i else -1
+        lo = prevL + 1
+        R = list(range(lo, L))
+        boxes_in = [j for j in R if blocks[j]["k"] == "box" and not blocks[j].get("dropped")]
+        same = i > 0 and sec_num(ex["section"]) == sec_num(exs[i - 1]["section"])
+        if not boxes_in:
+            T = lo if (same or i == 0) else None
+        else:
+            after = [j for j in R if j > boxes_in[-1] and is_cand(blocks[j])]
+            T = after[0] if after else L
+        hd = None
+        if not same:
+            title = norm_title(ex["section"])
+            for j in R:
+                b = blocks[j]
+                if b["k"] in ("h2", "h3") and norm_title(b["text"]) == title:
+                    hd = j
+                    break
+            if hd is None:
+                for j in R:
+                    b = blocks[j]
+                    if b["k"] in ("h2", "h3") and (title in norm_title(b["text"]) or norm_title(b["text"]) in title):
+                        hd = j
+                        break
+            if hd is None:
+                num = sec_num(ex["section"])
+                for j in R:
+                    b = blocks[j]
+                    if num and b["k"] in ("h1", "h2") and sec_num(b["text"]) == num:
+                        hd = j
+                        report.setdefault("sec_by_number", []).append(ex["id"])
+                        break
+            if hd is None:
+                report["sec_heading_missing"].append(ex["id"])
+        if not same and hd is not None:
+            T = hd if T is None or not boxes_in else min(T, hd)
+        if T is None:
+            T = lo
+        if not same and i > 0:
+            hs = [j for j in R if blocks[j]["k"] in ("h1", "h2")]
+            Eend = min([T] + hs[:1])
+        elif i == 0:
+            Eend = 0
+        else:
+            Eend = T
+        T = adj(T, lo)
+        Eend = adj(Eend, lo) if i > 0 else 0
+        if Eend > T:
+            Eend = T
+        ex["T"], ex["E"] = T, Eend
+        res[ex["id"]] = {"task": slice_text(blocks[T]["s"], blocks[L]["s"]), "line": blocks[T]["s"]}
+        # explain of previous
+        if i > 0:
+            p = exs[i - 1]
+            res[p["id"]]["explain"] = slice_text(blocks[p["bi"]]["e"], blocks[Eend]["s"])
+        # before
+        bt = slice_text(blocks[Eend]["s"], blocks[T]["s"]) if (not same or i == 0) else ""
+        res[ex["id"]]["beforetext"] = bt
+        if bt:
+            nums = [sec_num(blocks[j]["text"]) for j in range(Eend, T) if blocks[j]["k"] == "h2"]
+            nums = [x for x in nums if x]
+            cur = sec_num(ex["section"])
+            res[ex["id"]]["before"] = {"from": nums[0] if nums else cur, "to": nums[-1] if nums else cur,
+                                       "line": blocks[Eend]["s"]}
+        elif i > 0 and same:
+            pass
+    last = exs[-1]
+    res[last["id"]]["explain"] = slice_text(blocks[last["bi"]]["e"], len(lines))
+    return res
+
+
+# ----------------------------------------------------------------------------- validation helpers
+def sh_runs(text, exe):
+    """-> (outputs of commands that run/compile exe, all non-prompt output lines of the sh boxes)"""
+    outs, allout = [], []
+    cur = None
+    in_sh = False
+    pat = re.compile(r"(\./" + re.escape(exe) + r"(\s|$))|(\b" + re.escape(exe) + r"\.c\b)")
+    for l in text.split("\n"):
+        if l.startswith("```sh"):
+            in_sh = True
+            continue
+        if l.startswith("```"):
+            in_sh = False
+            if cur is not None:
+                outs.append(cur)
+            cur = None
+            continue
+        if not in_sh:
+            continue
+        m = PROMPT.match(l)
+        if m:
+            if cur is not None:
+                outs.append(cur)
+            cur = [] if pat.search(l[m.end():]) else None
+        else:
+            l = re.sub(r"\s{2}#.*$", "", l).rstrip()
+            allout.append(l)
+            if cur is not None:
+                cur.append(l)
+    if cur is not None:
+        outs.append(cur)
+    return ["\n".join(o).rstrip() for o in outs], "\n".join(allout).rstrip()
+
+
+def clean_expected(s):
+    return "\n".join(l.rstrip() for l in s.rstrip().split("\n")).rstrip() if s else ""
+
+
+def norm_ws(s):
+    return re.sub(r"\s+", "", s.replace("­", "")).replace("“", '"').replace("”", '"')
+
+
+# ----------------------------------------------------------------------------- main
+def main():
+    ap = argparse.ArgumentParser()
+    here = os.path.dirname(os.path.abspath(__file__))
+    ap.add_argument("--pdfs", required=True)
+    ap.add_argument("--content", default=os.path.join(here, "..", "content"))
+    ap.add_argument("--backup")
+    ap.add_argument("--debug-page", type=int)
+    ap.add_argument("--show-missing", action="store_true")
+    ap.add_argument("--no-write", action="store_true")
+    a = ap.parse_args()
+    content = os.path.abspath(a.content)
+    report = {"margin_other": [], "stray_fig": {}, "dropped_figs": [], "render": [], "crosspage": [], "label_dup": [],
+              "label_nobox": [], "label_fixed": [], "sec_heading_missing": []}
+
+    # examples
+    exfiles = sorted(f for f in glob.glob(os.path.join(content, "*.json")))
+    examples = {}
+    for f in exfiles:
+        with open(f, encoding="utf-8") as fh:
+            d = json.load(fh)
+        examples[d["id"]] = {"file": f, "data": d}
+    id_for_key = {}
+    for i, e in examples.items():
+        m = re.match(r"^(\d{2}\.\d{2})\s*([a-z])\)$", e["data"]["label"])
+        id_for_key[m.group(1) + m.group(2)] = i
+    figs_by_page = defaultdict(list)
+    for e in examples.values():
+        for fg in e["data"].get("figures") or []:
+            figs_by_page[fg["page"]].append(fg)
+
+    if a.backup and not os.path.exists(a.backup):
+        shutil.copytree(content, a.backup)
+
+    pdfpages, problems = load_pdfs(a.pdfs)
+    log("page-number mismatches:", problems)
+    nums = sorted(pdfpages)
+    pages = []
+    for pn in nums:
+        doc, idx = pdfpages[pn]
+        pages.append(parse_page(pn, doc, idx, figs_by_page.get(pn, []), report))
+    old_texts = []
+    for e in examples.values():
+        old_texts += [e["data"].get("task", ""), e["data"].get("explain", "")]
+    voc = build_vocab(pages, old_texts)
+    blocks = assemble(pages, voc, report)
+    # resolve label typos in the script: a key on several boxes keeps the box on the JSON page;
+    # leftovers (unknown/duplicate keys) fill ids that have no box, matched by JSON page
+    bykey = defaultdict(list)
+    for b in blocks:
+        if b["k"] == "box" and b["ex"]:
+            bykey[b["ex"]].append(b)
+    leftover = []
+    for key, bl in bykey.items():
+        if key not in id_for_key:
+            leftover += bl
+            continue
+        want = examples[id_for_key[key]]["data"]["page"]
+        keep = min(bl, key=lambda b: abs(b["printed"] - want))
+        leftover += [b for b in bl if b is not keep]
+    placed = {b["ex"] for b in blocks if b["k"] == "box" and b["ex"] and b not in leftover}
+    for b in leftover:
+        b["ex"] = None
+    for key, i in sorted(id_for_key.items()):
+        if key in placed:
+            continue
+        want = examples[i]["data"]["page"]
+        cand = [b for b in leftover if b["ex"] is None and abs(b["printed"] - want) <= 1]
+        if cand:
+            b = min(cand, key=lambda b: abs(b["printed"] - want))
+            b["ex"] = key
+            report["label_fixed"].append((i, b["printed"]))
+    lines = render(blocks, voc, id_for_key)
+
+    if a.debug_page:
+        for b in blocks:
+            pass
+        print("\n".join(lines))
+        return
+
+    exs = []
+    for bi, b in enumerate(blocks):
+        if b["k"] == "box" and b["ex"]:
+            exs.append({"id": id_for_key[b["ex"]], "bi": bi, "section": examples[id_for_key[b["ex"]]]["data"]["section"]})
+    found = Counter(e["id"] for e in exs)
+    missing = [i for i in examples if i not in found]
+    dups = [i for i, c in found.items() if c > 1]
+    seg = segment(blocks, lines, exs, report) if exs else {}
+
+    script = "\n".join(lines) + "\n"
+    summary = []
+    # page markers
+    pm = [int(m.group(1)) for m in re.finditer(r"^@page (\d+)$", script, re.M)]
+    pm_ok = sorted(pm) == list(range(69, 187))
+    summary.append(f"@page markers: {len(pm)} (expected 118, each once: {pm_ok})")
+
+    # write
+    if not a.no_write:
+        with open(os.path.join(content, "script.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(script)
+        for old in glob.glob(os.path.join(content, "fig-p*.png")):
+            os.remove(old)
+        for doc, idx, rect, name in report["render"]:
+            pgx = doc[idx]
+            clip = (fitz.Rect(rect) + (-6, -6, 6, 6)) & pgx.rect
+            pgx.get_pixmap(matrix=fitz.Matrix(2, 2), clip=clip).save(os.path.join(content, name))
+        for i, e in examples.items():
+            d = e["data"]
+            r = seg.get(i)
+            if not r:
+                continue
+            d["task"] = r["task"]
+            d["explain"] = r.get("explain", "")
+            d["line"] = r["line"]
+            if "before" in r:
+                d["before"] = r["before"]
+            else:
+                d.pop("before", None)
+            with open(e["file"], "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(d, fh, ensure_ascii=False, indent=2)
+                fh.write("\n")
+
+    # ---- validation
+    mism, mism_len = [], []
+    for i, e in examples.items():
+        d = e["data"]
+        r = seg.get(i)
+        if not r or not isinstance(d.get("expected"), dict):
+            continue
+        for fn, want in d["expected"].items():
+            exe = re.sub(r"\.c$", "", fn)
+            outs, allout = sh_runs(r.get("explain", ""), exe)
+            w = clean_expected(want)
+            if any(clean_expected(s) == w for s in outs):
+                continue
+            if w and any(w in clean_expected(s) for s in outs) or (w and w in clean_expected(allout)):
+                mism_len.append((i, fn))
+                continue
+            if not w and not any(outs):
+                continue
+            mism.append((i, fn, w[:70], [s[:70] for s in outs][:2], allout[:70]))
+    leaks = []
+    for i, e in examples.items():
+        r = seg.get(i)
+        if not r:
+            continue
+        for fn in (e["data"].get("expected") or {}):
+            exe = re.sub(r"\.c$", "", fn)
+            s, _ = sh_runs(r["task"], exe)
+            if any(x.strip() for x in s):
+                leaks.append((i, fn))
+    cov = []
+    for i, e in examples.items():
+        r = seg.get(i)
+        if not r:
+            continue
+        d = e["data"]
+        newtxt = r["task"] + "\n" + r.get("explain", "")
+        if "before" in r:
+            bl = r["before"]["line"]
+            newtxt = "\n".join(lines[bl:bl + 100000]) if False else newtxt
+        newn = norm_ws(newtxt)
+        scriptn = norm_ws(script)
+        total = miss = miss_all = 0
+        for old in (d.get("task", ""), d.get("explain", "")):
+            for sent in re.split(r"\n+|(?<=[.!?])\s+", old):
+                sn = norm_ws(sent)
+                if len(sn) < 12:
+                    continue
+                total += len(sn)
+                if sn not in newn:
+                    miss += len(sn)
+                    if sn not in scriptn:
+                        miss_all += len(sn)
+                        if a.show_missing:
+                            print('MISSING', i, '|', sent[:160])
+        cov.append((i, total, miss, miss_all))
+
+    print("=== SUMMARY")
+    print(f"examples in json: {len(examples)}; anchors found: {len(exs)}; missing: {missing}; duplicated: {dups}")
+    print("\n".join(summary))
+    print(f"script.md: {len(script.encode('utf-8'))} bytes, {len(lines)} lines")
+    print(f"expected mismatches (strict, lenient also fails): {len(mism)}")
+    for m in mism:
+        print("  ", m)
+    print(f"expected matched only leniently: {len(mism_len)}", mism_len)
+    print("task contains own run:", leaks)
+    print("label problems:", report["label_dup"], report["label_nobox"], "typo-fixed:", report["label_fixed"])
+    print("section heading not found for:", report["sec_heading_missing"])
+    print("dropped (unreferenced) figure regions on pages:", sorted(set(report["dropped_figs"])))
+    print("stray figure-font text on pages:", report["stray_fig"])
+    print("margin texts not label/M/C:", report["margin_other"][:20])
+    print("cross-page joins on pages:", sorted(set(report["crosspage"])))
+    bad = [(i, t, m, ma) for i, t, m, ma in cov if t and m / t > 0.02]
+    print(f"coverage outliers (>2% of old chars missing from same example): {len(bad)} of {len(cov)}")
+    for i, t, m, ma in bad:
+        print(f"   {i}: {m}/{t} = {100 * m / t:.1f}%  (not anywhere in script: {ma})")
+    tables = [(b["printed"], len(b["rows"]), len(b["rows"][0])) for b in blocks if b["k"] == "table"]
+    print("tables emitted (page, rows, cols):", tables)
+    print("box counts:", Counter(b["box"]["type"] for b in blocks if b["k"] == "box" and not b.get("dropped")),
+          "empty-dropped:", sum(1 for b in blocks if b.get("dropped")))
+
+
+if __name__ == "__main__":
+    main()

@@ -12,6 +12,11 @@ impl App {
     pub(super) fn handle_key(&mut self, key: Key) -> Vec<Effect> {
         self.notice = None;
         self.hint = None;
+        if self.reader.is_some() {
+            return self.on_reader_key(key);
+        }
+        // Shift+Enter means Enter everywhere but in the reader's search.
+        let key = if key == Key::ShiftEnter { Key::Enter } else { key };
         if self.menu {
             return self.on_menu_key(key);
         }
@@ -20,9 +25,12 @@ impl App {
         }
         match key {
             Key::Quit => return self.quit(),
+            // A window too small to show a menu opens none (Strg+C still quits).
+            Key::Menu | Key::List if self.metrics.borrow().too_small => {}
             Key::Menu => self.menu = true,
             Key::List if !self.examples.is_empty() => self.open_list(),
             Key::Pull => return vec![Effect::Pull],
+            Key::Script if self.script.is_some() => self.open_reader(None),
             Key::Restart if self.restart_offered() => return self.restart(),
             Key::Undo if self.restored.is_some() => return self.undo_restart(),
             Key::PageDown if !self.examples.is_empty() => {
@@ -85,9 +93,14 @@ impl App {
     }
 
     /// The file in the editor, at the gap if it has one.
-    fn edit(&self) -> Vec<Effect> {
+    fn edit(&mut self) -> Vec<Effect> {
         match self.current_path() {
-            Some(path) => vec![Effect::Edit { path, line: write_task::edit_line(&self.code) }],
+            Some(path) => {
+                // Enter must answer at once: the editor takes a moment to come up.
+                let file = self.file_name().unwrap_or("p.c").to_string();
+                self.set_hint(&format!("öffnet {file} in VS Code …"));
+                vec![Effect::Edit { path, line: write_task::edit_line(&self.code) }]
+            }
             None => vec![],
         }
     }
@@ -147,7 +160,7 @@ impl App {
         vec![]
     }
 
-    fn quit(&mut self) -> Vec<Effect> {
+    pub(super) fn quit(&mut self) -> Vec<Effect> {
         self.shutdown();
         vec![Effect::Quit]
     }

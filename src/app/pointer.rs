@@ -2,6 +2,7 @@
 //! does, so the mouse never reaches a state the keys cannot.
 
 use super::*;
+use crate::ui::blocks::Action;
 
 impl App {
     /// The pointer moved onto `spot`. Returns true when that changes what is drawn, so the
@@ -38,6 +39,9 @@ impl App {
     /// A click on `spot`: a button runs its key, a list row opens its example, and a click
     /// outside the menu or the list closes it (like Esc does).
     pub fn on_click(&mut self, spot: Option<Hover>) -> Vec<Effect> {
+        if self.reader.is_some() {
+            return self.reader_click(spot);
+        }
         match spot {
             None => vec![],
             Some(Hover::Outside) => {
@@ -52,9 +56,25 @@ impl App {
                 self.on_key(Key::Enter)
             }
             Some(Hover::Key(k)) => self.on_key(k),
+            Some(Hover::Scrollbar) => vec![],
             Some(Hover::Divider) => {
                 self.dragging = true;
                 vec![]
+            }
+            Some(Hover::Action(i)) => {
+                let action = self.metrics.borrow().actions.get(i).cloned();
+                match action {
+                    Some(Action::Copy(cmd)) => {
+                        self.copy_command(&cmd);
+                        vec![]
+                    }
+                    Some(Action::Before(line)) => {
+                        self.open_reader(Some(line));
+                        vec![]
+                    }
+                    Some(Action::Fig(_)) => self.on_key(Key::OpenFigure),
+                    None => vec![],
+                }
             }
         }
     }

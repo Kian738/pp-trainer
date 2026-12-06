@@ -24,6 +24,9 @@ impl App {
         if !self.examples.is_empty() {
             add('l', "Liste aller Beispiele", Key::List, None);
         }
+        if self.script.is_some() {
+            add('s', "Skript lesen", Key::Script, None);
+        }
         if live && self.current_path().is_some() {
             add('e', "Datei in VS Code öffnen", Key::Open, None);
         }

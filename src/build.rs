@@ -19,6 +19,8 @@ pub fn key(src: &[u8], flags: &[&str], path: &Path) -> u64 {
     src.hash(&mut h);
     flags.hash(&mut h);
     path.hash(&mut h);
+    // A change of the helper rebuilds every cached program.
+    crate::exec::HELPER_SRC.hash(&mut h);
     h.finish()
 }
 
@@ -106,7 +108,8 @@ pub fn ensure(tc: &dyn Toolchain, src: &Path, build_dir: &Path) -> io::Result<(C
             return Ok((hit, exe));
         }
     }
-    let compiled = tc.compile(src, &exe)?;
+    let helper = write_helper(build_dir)?;
+    let compiled = tc.compile(src, &helper, &exe)?;
     if key.is_some() {
         // Exe first, verdict second: a verdict never promises an exe that is not there.
         let _ = std::fs::create_dir_all(build_dir);
@@ -114,6 +117,16 @@ pub fn ensure(tc: &dyn Toolchain, src: &Path, build_dir: &Path) -> io::Result<(C
         prune(build_dir, &prefix, &exe, PRUNE_AGE);
     }
     Ok((compiled, exe))
+}
+
+/// The helper translation unit in the build folder, written once (again when its text changed).
+fn write_helper(build_dir: &Path) -> io::Result<PathBuf> {
+    let path = build_dir.join(crate::exec::HELPER_NAME);
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(crate::exec::HELPER_SRC) {
+        std::fs::create_dir_all(build_dir)?;
+        std::fs::write(&path, crate::exec::HELPER_SRC)?;
+    }
+    Ok(path)
 }
 
 /// Compiles only, never runs (programs may print or loop). Errors show up on Enter.

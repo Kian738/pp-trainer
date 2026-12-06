@@ -1,11 +1,14 @@
 //! Drawing. Named terminal colours only, so light and dark terminal themes both work.
 
+pub mod blocks;
 mod code;
 mod inline;
 mod list;
 mod measure;
 mod menu;
 mod panel;
+mod reader;
+mod sections;
 mod result;
 pub mod start;
 mod task;
@@ -37,10 +40,16 @@ pub struct Hits {
     pub menu: Rect,
     /// The action rows of the open menu; a click does the row's action.
     pub menu_rows: Vec<(Rect, Key)>,
+    /// The clickable rows of the task text (see `Metrics::actions`): rectangle and index.
+    pub actions: Vec<(Rect, usize)>,
     /// The two columns where code and task meet (empty when they are stacked).
     pub divider: Rect,
     /// The automatic code width for this example, the detent the divider snaps to.
     pub auto_code: u16,
+    /// The reader's scrollbar column (empty outside the reader).
+    pub scroll: Rect,
+    /// The reader is on screen: the wheel scrolls it wherever the pointer is.
+    pub reading: bool,
 }
 
 fn inside(r: Rect, x: u16, y: u16) -> bool {
@@ -66,11 +75,21 @@ impl Hits {
         if let Some(h) = self.buttons.iter().find(|(r, _)| inside(*r, x, y)) {
             return Some(Hover::Key(h.1));
         }
+        if let Some((_, i)) = self.actions.iter().find(|(r, _)| inside(*r, x, y)) {
+            return Some(Hover::Action(*i));
+        }
+        if inside(self.scroll, x, y) {
+            return Some(Hover::Scrollbar);
+        }
         inside(self.divider, x, y).then_some(Hover::Divider)
     }
 
     /// The key a wheel turn at this point stands for: the pane under the pointer scrolls.
     pub fn wheel(&self, x: u16, y: u16, up: bool) -> Option<Key> {
+        if self.reading {
+            let key = if up { Key::ScrollUp } else { Key::ScrollDown };
+            return (self.list.width == 0 || inside(self.list, x, y)).then_some(key);
+        }
         if self.list.width > 0 {
             return inside(self.list, x, y).then_some(if up { Key::Up } else { Key::Down });
         }
@@ -96,6 +115,9 @@ pub(crate) const ACCENT: Color = Color::Cyan;
 
 /// Below this width the panel goes under the code.
 const WIDE: u16 = 100;
+
+/// Rows the code pane keeps when the panel is stacked under it (borders and three lines).
+const MIN_CODE_ROWS: u16 = 5;
 
 /// Whether the "wartet" dot is bright in this 600 ms phase.
 pub fn blink_on(millis: u128) -> bool {
@@ -136,12 +158,39 @@ pub fn draw(f: &mut Frame, app: &App) -> Hits {
 /// A clickable piece of a header row: its first column, its width, its key.
 type Region = (u16, u16, Key);
 
+/// Smallest window the screens are designed for; below it only [`TOO_SMALL`] is drawn.
+pub const MIN_W: u16 = 56;
+pub const MIN_H: u16 = 16;
+pub const TOO_SMALL: [&str; 2] = ["Fenster zu klein – größer ziehen", "(mind. 56×16)"];
+
+/// The message of a window that cannot hold the screens, centred; nothing else is drawn.
+fn too_small(f: &mut Frame, area: Rect) -> Hits {
+    let lines: Vec<Line> = TOO_SMALL.iter().map(|l| Line::from(Span::styled(*l, dim())).centered()).collect();
+    let h = (lines.len() as u16).min(area.height);
+    let r = Rect { y: area.y + (area.height - h) / 2, height: h, ..area };
+    f.render_widget(Paragraph::new(lines), r);
+    Hits::default()
+}
+
 pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
     let area = f.area();
+    let small = area.width < MIN_W || area.height < MIN_H;
+    app.metrics.borrow_mut().too_small = small;
+    if small {
+        return too_small(f, area);
+    }
+    if app.reader.is_some() {
+        return reader::draw(f, app);
+    }
     let rows = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(4), Constraint::Length(1)])
         .split(area);
     f.render_widget(Paragraph::new(progress_line(app, rows[0].width)), rows[0]);
     let mut hits = Hits::default();
+    {
+        let mut m = app.metrics.borrow_mut();
+        m.actions.clear();
+        m.action_rects.clear();
+    }
     let (head, regions) = if app.phase == Phase::Done { done_line(app) } else { title_line(app) };
     f.render_widget(Paragraph::new(head), rows[1]);
     hits.buttons.extend(regions.into_iter().map(|(x, w, k)| (Rect { x: rows[1].x + x, width: w, height: 1, ..rows[1] }, k)));
@@ -153,6 +202,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         panel::draw(f, app, gallery, main[1]);
         hits.code = main[0];
         hits.panel = main[1];
+        hits.actions = app.metrics.borrow().action_rects.iter().copied().enumerate().map(|(i, r)| (r, i)).collect();
         if main[0].y == main[1].y {
             hits.divider = Rect { x: main[0].right().saturating_sub(1), width: 2, ..main[0] };
             hits.auto_code = auto;
@@ -187,7 +237,11 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
 /// Also returns the automatic code width.
 fn columns(app: &App, area: Rect) -> (std::rc::Rc<[Rect]>, u16) {
     if area.width < WIDE {
-        return (Layout::default().direction(Direction::Vertical).constraints([Constraint::Percentage(50), Constraint::Percentage(50)]).split(area), 0);
+        // Half and half, but the panel always gets the rows its input block needs (see
+        // `panel::MIN_PANEL`) and the code keeps a few lines.
+        let panel = (area.height - area.height / 2).max(panel::MIN_PANEL).min(area.height.saturating_sub(MIN_CODE_ROWS));
+        let code = area.height - panel;
+        return (Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(code), Constraint::Length(panel)]).split(area), 0);
     }
     let longest = app.code.lines().map(|l| l.replace('\t', "    ").chars().count()).max().unwrap_or(0);
     let number_width = app.code.lines().count().max(1).to_string().len();
@@ -288,6 +342,13 @@ fn status(app: &App) -> Option<String> {
     Some(schedule::state_word(app.state.cards.get(&e.name)).into())
 }
 
+/// What an overlay at `r` clears: everything below the header rows (at most 2, never into `r`),
+/// so the overlay sits on an empty backdrop and no sliver of the screen below shows beside it.
+pub fn margin(r: Rect, area: Rect) -> Rect {
+    let y = (area.y + 2).min(r.y.saturating_sub(1)).max(area.y);
+    Rect { x: area.x, y, width: area.width, height: area.bottom().saturating_sub(y) }
+}
+
 fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     let key = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
     let mut x = area.x + 1;
@@ -355,7 +416,11 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     if let Some(h) = &app.hint {
         put(f, vec![Span::styled(h.clone(), dim())], None, hits);
     }
-    let hint = Line::from(Span::styled(if overlay { "Esc schließt " } else { "Esc Menü " }, dim())).right_aligned();
+    // An overlay says how to close it inside its own box.
+    if overlay {
+        return;
+    }
+    let hint = Line::from(Span::styled("Esc Menü ", dim())).right_aligned();
     let hint_area = Rect { x: area.right().saturating_sub(14), width: 14.min(area.width), ..area };
     // The right-hand "Esc Menü" wins over a hint that would run into it.
     f.render_widget(Clear, hint_area);
@@ -374,8 +439,14 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_reader;
+#[cfg(test)]
 mod tests_list;
 #[cfg(test)]
 mod tests_menu;
 #[cfg(test)]
 mod tests_mouse;
+#[cfg(test)]
+mod tests_task;
+#[cfg(test)]
+mod tests_small;

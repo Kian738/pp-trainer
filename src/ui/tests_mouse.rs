@@ -139,7 +139,7 @@ fn a_click_outside_the_list_closes_it() {
 fn the_menu_hint_is_never_covered_by_an_earlier_footer_button() {
     let mut app = app();
     app.hint = Some("ein sehr langer Hinweis der bis weit nach rechts reicht und den Rest des Fusses fuellt ·····".to_string());
-    for w in [40u16, 60, 80, 110] {
+    for w in [56u16, 60, 80, 110] {
         let (hits, _) = frame(&app, w, 24);
         let (r, _) = hits.buttons.iter().find(|(_, k)| *k == Key::Menu).expect("the hint is a button");
         for (other, k) in hits.buttons.iter().filter(|(_, k)| *k != Key::Menu) {

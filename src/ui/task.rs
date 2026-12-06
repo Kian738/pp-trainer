@@ -3,10 +3,14 @@
 //! drawn over.
 
 use super::wrap::clip_spans;
-use super::{bold, dim, inline, wrap};
+use super::blocks::{self, Action, Mode};
+use super::{dim, wrap};
+#[cfg(test)]
+use super::blocks::is_heading;
 use crate::app::App;
 use crate::content::Content;
 use crate::figures::Gallery;
+use crate::markup;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::path::PathBuf;
@@ -22,73 +26,12 @@ pub fn wrap(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// The task text with its structure, from the text alone (the words stay as they are): a
-/// sub-task label `a)` is bold, a short line on its own without a final stop is a heading, a
-/// `•` item hangs its continuation lines by two columns, and inline C takes the highlighter's
+/// The task text with its structure, from the text alone (the words stay as they are); see
+/// `blocks` for what is drawn. Old text without markup keeps its line breaks, a lone numbered
+/// line is a bold heading, `a)` is bold, a `•` item hangs, and inline C takes the highlighter's
 /// colours (see `inline`).
 pub fn rich(text: &str, width: usize) -> Vec<Line<'static>> {
-    let raws: Vec<&str> = text.trim_end().lines().collect();
-    let mut out = Vec::new();
-    for (i, raw) in raws.iter().enumerate() {
-        let words = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-        if words.is_empty() {
-            out.push(Line::default());
-            continue;
-        }
-        let alone = (i == 0 || raws[i - 1].trim().is_empty()) && (i + 1 == raws.len() || raws[i + 1].trim().is_empty());
-        if alone && is_heading(&words) {
-            out.extend(wrap::wrap_line(Line::from(Span::styled(words, bold())), width));
-        } else if let Some(item) = words.strip_prefix("• ") {
-            let body = wrap::wrap_line(Line::from(inline::spans(item, Style::default())), width.saturating_sub(2));
-            for (k, row) in body.into_iter().enumerate() {
-                let lead = if k == 0 { "• " } else { "  " };
-                let mut spans = vec![Span::raw(lead)];
-                spans.extend(row.spans);
-                out.push(Line::from(spans));
-            }
-        } else {
-            let spans = match label(&words) {
-                Some((lab, rest)) => {
-                    let mut s = vec![Span::styled(format!("{lab} "), bold())];
-                    s.extend(inline::spans(rest, Style::default()));
-                    s
-                }
-                None => inline::spans(&words, Style::default()),
-            };
-            out.extend(wrap::wrap_line(Line::from(spans), width));
-        }
-    }
-    out
-}
-
-/// `a) Geben Sie …` → (`a)`, `Geben Sie …`): a lower-case letter, a parenthesis, a space.
-fn label(s: &str) -> Option<(&str, &str)> {
-    let b = s.as_bytes();
-    (b.len() >= 3 && b[0].is_ascii_lowercase() && b[1] == b')' && b[2] == b' ').then(|| (&s[..2], &s[3..]))
-}
-
-/// A heading: a section number with at least one dot ("5.6 Funktion printf"), then a capital
-/// letter; at most 60 columns and no final stop. A list line, a code line or a number in prose
-/// ("3.14 ist ungefähr pi") is not one.
-fn is_heading(s: &str) -> bool {
-    let Some((number, title)) = s.split_once(' ') else { return false };
-    let parts: Vec<&str> = number.split('.').collect();
-    parts.len() >= 2
-        && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
-        && title.chars().next().is_some_and(char::is_uppercase)
-        && s.chars().count() <= 60
-        && !s.ends_with(['.', ':', '?', '!', ',', ';', ')', '{', '}'])
-}
-
-/// "4.6 Funktion printf zur Textausgabe · S. 95", from whatever of the two is known.
-pub fn source_line(c: &Content) -> Option<String> {
-    let page = (c.page > 0).then(|| format!("S. {}", c.page));
-    match (c.section.trim(), page) {
-        ("", None) => None,
-        ("", Some(p)) => Some(p),
-        (s, None) => Some(s.to_string()),
-        (s, Some(p)) => Some(format!("{s} · {p}")),
-    }
+    blocks::render(&markup::parse(text), width, Mode::Task, &markup::label_of, 0).rows.into_iter().map(|r| r.line).collect()
 }
 
 /// Reserved rows for one figure: the caption line at `start`, then `rows` rows for the image.
@@ -107,6 +50,30 @@ pub struct Task {
     pub slots: Vec<Slot>,
     /// Where the text ends and the figures begin.
     pub text_len: usize,
+    /// What each line in `lines` is on: its page, its heading, what a click does.
+    pub meta: Vec<Meta>,
+    /// The panel shows a sticky header row (a section, a page or a heading is known).
+    pub header: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Meta {
+    pub page: u32,
+    /// "4.5 Die Haupt-Funktion main": the nearest heading at or above the line.
+    pub head: Option<String>,
+    pub action: Option<Action>,
+}
+
+/// The sticky header for the line at the top of the view: the heading (else the example's
+/// section) at the left and `S. n` at the right, on one row of `width` columns.
+pub fn header_line(c: Option<&Content>, meta: Option<&Meta>, width: usize) -> Line<'static> {
+    let left = meta.and_then(|m| m.head.clone()).or_else(|| c.map(|c| c.section.trim().to_string()).filter(|s| !s.is_empty())).unwrap_or_default();
+    let page = meta.map(|m| m.page).filter(|&p| p > 0).or_else(|| c.map(|c| c.page).filter(|&p| p > 0));
+    let right = page.map(|p| format!("S. {p}")).unwrap_or_default();
+    let room = width.saturating_sub(right.chars().count() + 2);
+    let left = clip_spans(vec![Span::raw(left)], room).into_iter().map(|s| s.content.to_string()).collect::<String>();
+    let gap = width.saturating_sub(left.chars().count() + right.chars().count());
+    Line::from(Span::styled(format!("{left}{}{right}", " ".repeat(gap)), dim()))
 }
 
 /// Rows a figure may take in a right panel `inner_h` rows high: the panel minus two. Zero when
@@ -118,19 +85,29 @@ pub fn figure_max_rows(inner_h: usize) -> u16 {
 /// Source, task and figures. `panel_h` is the height of the whole right panel, not of the part
 /// the task scrolls in: a figure is fitted to the panel and scrolled into view.
 pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> Task {
-    let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), text_len: 0 };
+    let mut t = Task { lines: Vec::new(), paras: Vec::new(), slots: Vec::new(), text_len: 0, meta: Vec::new(), header: false };
     let Some(c) = &app.content else {
         if let Some(file) = &app.content_error {
             t.lines.push(Line::from(Span::styled(format!("Inhalt fehlerhaft: {file}"), dim())));
             t.lines.push(Line::default());
             t.text_len = t.lines.len();
+            t.meta.resize(t.lines.len(), Meta::default());
         }
         return t;
     };
-    if let Some(s) = source_line(c) {
-        t.lines.extend(wrap(&s, width, dim()));
+    if let (Some(b), true) = (&c.before, app.script.is_some()) {
+        let text = format!("davor im Skript: {}–{} ›", b.from, b.to);
+        t.lines.push(Line::from(Span::styled(text, dim())));
+        t.meta.push(Meta { page: c.page, head: None, action: Some(Action::Before(b.line)) });
+        t.lines.push(Line::default());
     }
-    t.lines.extend(rich(&c.task, width));
+    t.meta.resize(t.lines.len(), Meta::default());
+    let doc = blocks::render(&markup::parse(&c.task), width, Mode::Task, &markup::label_of, c.page);
+    for r in doc.rows {
+        t.meta.push(Meta { page: r.page, head: r.head.map(|h| doc.heads[h].text()), action: r.action });
+        t.lines.push(r.line);
+    }
+    t.header = c.page > 0 || !c.section.trim().is_empty() || !doc.heads.is_empty() || t.meta.iter().any(|m| m.page > 0);
     let n = c.figures.len();
     let inline = gallery.active();
     if n > 0 && !inline {
@@ -141,6 +118,7 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> 
         t.lines.push(Line::default());
     }
     t.text_len = t.lines.len();
+    t.meta.resize(t.lines.len(), Meta::default());
     if !inline {
         t.paras = paragraph_starts(&t.lines);
         return t;
@@ -172,6 +150,7 @@ pub fn build(app: &App, gallery: &mut Gallery, width: usize, panel_h: usize) -> 
         }
         t.lines.push(Line::default());
     }
+    t.meta.resize(t.lines.len(), Meta::default());
     t.paras = paragraph_starts(&t.lines[..t.text_len]);
     t
 }
@@ -228,13 +207,18 @@ mod tests {
     }
 
     #[test]
-    fn source_line_uses_what_is_known() {
-        let mut c = Content { section: "4.6 printf".into(), page: 95, ..Content::default() };
-        assert_eq!(source_line(&c).unwrap(), "4.6 printf · S. 95");
-        c.section.clear();
-        assert_eq!(source_line(&c).unwrap(), "S. 95");
-        c.page = 0;
-        assert_eq!(source_line(&c), None);
+    fn the_header_uses_what_is_known() {
+        let line = |c: &Content, m: Option<&Meta>, w| text(&[header_line(Some(c), m, w)]).remove(0);
+        let c = Content { section: "4.6 printf".into(), page: 95, ..Content::default() };
+        assert_eq!(line(&c, None, 20), "4.6 printf     S. 95");
+        let m = Meta { page: 97, head: Some("4.7 scanf".into()), action: None };
+        assert_eq!(line(&c, Some(&m), 20), "4.7 scanf      S. 97");
+        let c = Content { page: 95, ..Content::default() };
+        assert_eq!(line(&c, None, 20), "               S. 95");
+        assert_eq!(line(&Content::default(), None, 20).trim(), "");
+        let long = Meta { page: 3, head: Some("4.7 Ein sehr langer Titel".into()), action: None };
+        let clipped = line(&c, Some(&long), 14);
+        assert!(clipped.ends_with("S. 3") && clipped.chars().count() == 14, "{clipped:?}");
     }
 
     /// Regression: a VS Code panel (10–15 rows, or a narrow window where the panel goes under

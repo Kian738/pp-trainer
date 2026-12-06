@@ -52,6 +52,20 @@ fn position(prefix: &str) -> Option<(usize, usize)> {
     Some((line, col))
 }
 
+/// What to tell him when the build failed because there is no `main`: an empty file, or a link
+/// error that names `main`/`WinMain` (gcc on Windows asks for `WinMain` when `main` is missing).
+/// `None` for every other failure.
+pub fn missing_main(source: &str, file: &str, raw: &str) -> Option<String> {
+    if source.trim().is_empty() {
+        return Some(format!("{file} ist leer – schreib zuerst int main(void) {{ … }}"));
+    }
+    let names_main = raw.lines().filter(|l| l.contains("undefined reference to")).any(|l| {
+        let sym = l.rsplit("undefined reference to").next().unwrap_or("").trim().trim_matches(['`', '\'', '‘', '’', '"']);
+        sym == "main" || sym == "WinMain"
+    });
+    names_main.then(|| "Es fehlt die Funktion main".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +112,18 @@ F:\\Coding\\Programmierpraktikum\\04.06i_integer_promotion\\p.c:6:18: warning: o
     fn ignores_linker_and_other_noise() {
         assert!(parse("collect2.exe: error: ld returned 1 exit status\n").is_empty());
         assert!(parse("").is_empty());
+    }
+
+    #[test]
+    fn an_empty_file_or_a_missing_main_is_named() {
+        let raw = "ld: crt0.o: in function `__main': undefined reference to `WinMain'
+collect2: error: ld returned 1 exit status
+";
+        assert_eq!(missing_main("  
+	", "p.c", raw).unwrap(), "p.c ist leer – schreib zuerst int main(void) { … }");
+        assert_eq!(missing_main("int f(void){return 1;}", "p.c", raw).unwrap(), "Es fehlt die Funktion main");
+        assert_eq!(missing_main("x", "p.c", "p.c:5: undefined reference to `main'").unwrap(), "Es fehlt die Funktion main");
+        assert_eq!(missing_main("x", "p.c", "p.c:5: undefined reference to `foo'"), None);
+        assert_eq!(missing_main("x", "p.c", ""), None);
     }
 }

@@ -35,9 +35,26 @@ pub struct Ran {
     pub omitted: usize,
 }
 
+/// Linked into every program: stdout is unbuffered, so a program that crashes after a printf
+/// still shows that output, as it does in a terminal (a pipe is full-buffered and the buffer
+/// is lost on SIGSEGV).
+pub const HELPER_SRC: &str = "#include <stdio.h>
+__attribute__((constructor)) static void pp_unbuffered(void) { setvbuf(stdout, NULL, _IONBF, 0); }
+";
+/// File name of the helper in the build folder.
+pub const HELPER_NAME: &str = "pp_unbuffered.c";
+
+/// Asked while a program runs: true means stop it now.
+pub type Cancel<'a> = &'a (dyn Fn() -> bool + Sync);
+
+/// How often a running program is checked for [`Cancel`].
+const POLL: Duration = Duration::from_millis(40);
+
 pub trait Toolchain: Send + Sync {
-    fn compile(&self, src: &Path, exe: &Path) -> io::Result<Compiled>;
-    fn run(&self, exe: &Path, cwd: &Path) -> io::Result<Ran>;
+    /// `helper` is the translation unit with [`HELPER_SRC`], compiled together with `src`.
+    fn compile(&self, src: &Path, helper: &Path, exe: &Path) -> io::Result<Compiled>;
+    /// `cancel` turns true when a newer run is waiting: the program is stopped at once.
+    fn run(&self, exe: &Path, cwd: &Path, cancel: Cancel) -> io::Result<Ran>;
 }
 
 /// Everything the trainer shows about one run.
@@ -46,6 +63,8 @@ pub struct Outcome {
     pub diags: Vec<Diag>,
     /// gcc's stderr when it failed without a parsable diagnostic (linker errors).
     pub raw_error: Option<String>,
+    /// A plain-German reason when the build failed for lack of `main` (see [`diag::missing_main`]).
+    pub explained: Option<String>,
     pub run: Option<Ran>,
     /// gcc missing or the process could not start.
     pub problem: Option<String>,
@@ -59,6 +78,11 @@ impl Outcome {
 
 /// Compiles `src` into `build_dir` (never into the course repo) and runs it in its folder.
 pub fn execute(tc: &dyn Toolchain, src: &Path, build_dir: &Path) -> Outcome {
+    execute_cancellable(tc, src, build_dir, &|| false)
+}
+
+/// [`execute`] that stops the program as soon as `cancel` says so.
+pub fn execute_cancellable(tc: &dyn Toolchain, src: &Path, build_dir: &Path, cancel: Cancel) -> Outcome {
     let src = &plain(src);
     // An unchanged file is not compiled again (see `build`).
     let (compiled, exe) = match build::ensure(tc, src, &plain(build_dir)) {
@@ -74,10 +98,13 @@ pub fn execute(tc: &dyn Toolchain, src: &Path, build_dir: &Path) -> Outcome {
     let diags = diag::parse(&compiled.stderr);
     if !compiled.ok {
         let raw_error = (!diags.iter().any(|d| d.kind == Kind::Error)).then(|| compiled.stderr.trim().to_string());
-        return Outcome { diags, raw_error, ..Outcome::default() };
+        let file = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "p.c".into());
+        let source = std::fs::read_to_string(src).unwrap_or_default();
+        let explained = diag::missing_main(&source, &file, &compiled.stderr).filter(|_| !diags.iter().any(|d| d.kind == Kind::Error) || source.trim().is_empty());
+        return Outcome { diags, raw_error, explained, ..Outcome::default() };
     }
     let cwd = src.parent().unwrap_or(Path::new("."));
-    match tc.run(&exe, cwd) {
+    match tc.run(&exe, cwd, cancel) {
         Ok(run) => Outcome { diags, run: Some(run), ..Outcome::default() },
         Err(e) => Outcome { diags, problem: Some(format!("Start fehlgeschlagen: {e}")), ..Outcome::default() },
     }
@@ -129,7 +156,7 @@ fn status_code(status: ExitStatus) -> Option<i32> {
 }
 
 impl Toolchain for Gcc {
-    fn compile(&self, src: &Path, exe: &Path) -> io::Result<Compiled> {
+    fn compile(&self, src: &Path, helper: &Path, exe: &Path) -> io::Result<Compiled> {
         use wait_timeout::ChildExt;
         if let Some(dir) = exe.parent() {
             std::fs::create_dir_all(dir)?;
@@ -138,6 +165,7 @@ impl Toolchain for Gcc {
             .args(GCC_FLAGS)
             .arg("-fdiagnostics-color=never")
             .arg(src)
+            .arg(helper)
             .arg("-o")
             .arg(exe)
             .current_dir(src.parent().unwrap_or(Path::new(".")))
@@ -156,7 +184,7 @@ impl Toolchain for Gcc {
         }
     }
 
-    fn run(&self, exe: &Path, cwd: &Path) -> io::Result<Ran> {
+    fn run(&self, exe: &Path, cwd: &Path, cancel: Cancel) -> io::Result<Ran> {
         use wait_timeout::ChildExt;
         let start = Instant::now();
         let mut child = Command::new(exe)
@@ -168,12 +196,14 @@ impl Toolchain for Gcc {
         // Read both pipes on threads so a chatty program cannot block on a full pipe.
         let out = drain(child.stdout.take());
         let err = drain(child.stderr.take());
-        let code = match child.wait_timeout(TIMEOUT)? {
-            Some(status) => status_code(status),
-            None => {
+        let code = loop {
+            if let Some(status) = child.wait_timeout(POLL)? {
+                break status_code(status);
+            }
+            if start.elapsed() >= TIMEOUT || cancel() {
                 let _ = child.kill();
                 let _ = child.wait();
-                None
+                break None;
             }
         };
         let millis = start.elapsed().as_millis();
@@ -228,15 +258,15 @@ pub mod fake {
     }
 
     impl Toolchain for FakeToolchain {
-        fn compile(&self, src: &Path, exe: &Path) -> io::Result<Compiled> {
-            self.calls.lock().unwrap().push(format!("compile {} -> {}", src.display(), exe.display()));
+        fn compile(&self, src: &Path, helper: &Path, exe: &Path) -> io::Result<Compiled> {
+            self.calls.lock().unwrap().push(format!("compile {} + {} -> {}", src.display(), helper.display(), exe.display()));
             if self.write_exe {
                 std::fs::create_dir_all(exe.parent().unwrap())?;
                 std::fs::write(exe, b"exe")?;
             }
             self.compile.lock().unwrap().take().unwrap_or(Ok(Compiled { ok: true, stderr: String::new() }))
         }
-        fn run(&self, exe: &Path, cwd: &Path) -> io::Result<Ran> {
+        fn run(&self, exe: &Path, cwd: &Path, _cancel: Cancel) -> io::Result<Ran> {
             self.calls.lock().unwrap().push(format!("run {} in {}", exe.display(), cwd.display()));
             self.run.lock().unwrap().take().unwrap_or(Ok(Ran::default()))
         }
@@ -341,7 +371,7 @@ mod tests {
         assert_eq!(compiles(&tc), 2);
         execute(&tc, &src, &build);
         assert_eq!(compiles(&tc), 2);
-        let exes = std::fs::read_dir(&build).unwrap().flatten().filter(|e| e.path().extension().is_none_or(|x| x != "txt")).count();
+        let exes = std::fs::read_dir(&build).unwrap().flatten().filter(|e| e.path().extension().is_none_or(|x| x != "txt" && x != "c")).count();
         assert_eq!(exes, 2, "the old build is only a moment old: a run may still be about to start it");
     }
 
@@ -388,12 +418,12 @@ mod tests {
         use std::sync::Arc;
         struct Slow(FakeToolchain);
         impl Toolchain for Slow {
-            fn compile(&self, src: &Path, exe: &Path) -> io::Result<Compiled> {
+            fn compile(&self, src: &Path, helper: &Path, exe: &Path) -> io::Result<Compiled> {
                 std::thread::sleep(Duration::from_millis(150));
-                self.0.compile(src, exe)
+                self.0.compile(src, helper, exe)
             }
-            fn run(&self, exe: &Path, cwd: &Path) -> io::Result<Ran> {
-                self.0.run(exe, cwd)
+            fn run(&self, exe: &Path, cwd: &Path, _cancel: Cancel) -> io::Result<Ran> {
+                self.0.run(exe, cwd, _cancel)
             }
         }
         let (src, build) = site("wait", "int main(void){return 0;}");
@@ -407,5 +437,132 @@ mod tests {
         pre.join().unwrap();
         assert!(out.compiled());
         assert_eq!(compiles(&tc.0), 1);
+    }
+
+    #[test]
+    fn every_compile_gets_the_unbuffering_helper() {
+        let (src, build) = site("helper", "int main(void){return 0;}");
+        let tc = FakeToolchain { write_exe: true, ..Default::default() };
+        execute(&tc, &src, &build);
+        let calls = tc.calls.lock().unwrap();
+        assert!(calls[0].contains(&format!("+ {}", build.join(HELPER_NAME).display())), "{}", calls[0]);
+        assert_eq!(std::fs::read_to_string(build.join(HELPER_NAME)).unwrap(), HELPER_SRC);
+        assert!(HELPER_SRC.contains("setvbuf(stdout, NULL, _IONBF, 0)") && HELPER_SRC.contains("#include <stdio.h>"));
+    }
+
+    fn gcc_on_path() -> bool {
+        Command::new("gcc").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    }
+
+    /// Real gcc (skipped without one): what a program printed before it crashed is kept, and the
+    /// helper adds no diagnostics and no file name to them.
+    #[test]
+    fn output_before_a_crash_survives_and_the_helper_is_silent() {
+        if !gcc_on_path() {
+            return;
+        }
+        let code = "#include <stdio.h>\nint main(void)\n{\n    printf(\"vor dem Absturz\\n\");\n    *(volatile int *)0 = 1;\n    return 0;\n}\n";
+        let (src, build) = site("crash", code);
+        let out = execute(&Gcc { cc: "gcc".into() }, &src, &build);
+        assert!(out.compiled(), "{out:?}");
+        assert!(out.diags.iter().all(|d| !d.message.contains("pp_unbuffered")), "{:?}", out.diags);
+        let run = out.run.unwrap();
+        assert_eq!(run.stdout, "vor dem Absturz\n", "the line printed before the crash is not lost");
+        assert_ne!(run.code, Some(0));
+    }
+
+    #[test]
+    fn a_clean_program_has_no_diagnostics_from_the_helper() {
+        if !gcc_on_path() {
+            return;
+        }
+        let (src, build) = site("clean", "int main(void)
+{
+    return 0;
+}
+");
+        let c = Gcc { cc: "gcc".into() }.compile(&src, &build_helper(&build), &build.join("clean.exe")).unwrap();
+        assert!(c.ok && c.stderr.trim().is_empty(), "{:?}", c.stderr);
+    }
+
+    fn build_helper(build: &Path) -> PathBuf {
+        std::fs::create_dir_all(build).unwrap();
+        let p = build.join(HELPER_NAME);
+        std::fs::write(&p, HELPER_SRC).unwrap();
+        p
+    }
+
+    /// A runaway program is stopped the moment a newer run is waiting, not after the timeout.
+    struct Spinner;
+    impl Toolchain for Spinner {
+        fn compile(&self, _: &Path, _: &Path, exe: &Path) -> io::Result<Compiled> {
+            std::fs::create_dir_all(exe.parent().unwrap())?;
+            std::fs::write(exe, b"exe")?;
+            Ok(Compiled { ok: true, stderr: String::new() })
+        }
+        fn run(&self, _: &Path, _: &Path, cancel: Cancel) -> io::Result<Ran> {
+            let start = Instant::now();
+            while !cancel() && start.elapsed() < TIMEOUT {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(Ran { code: None, millis: start.elapsed().as_millis(), ..Ran::default() })
+        }
+    }
+
+    #[test]
+    fn a_newer_run_stops_the_running_program_at_once() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (src, build) = site("cancel", "int main(void){for(;;);}");
+        let flag = AtomicBool::new(false);
+        let t = Instant::now();
+        let out = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                flag.store(true, Ordering::SeqCst);
+            });
+            execute_cancellable(&Spinner, &src, &build, &|| flag.load(Ordering::SeqCst))
+        });
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        assert_eq!(out.run.unwrap().code, None);
+    }
+
+    /// Real gcc (skipped without one): the process is killed within a few polls.
+    #[test]
+    fn a_real_runaway_program_is_killed_on_cancel() {
+        if !gcc_on_path() {
+            return;
+        }
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (src, build) = site("spin", "int main(void)
+{
+    for (;;) {}
+}
+");
+        let flag = AtomicBool::new(false);
+        let t = Instant::now();
+        let out = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                flag.store(true, Ordering::SeqCst);
+            });
+            execute_cancellable(&Gcc { cc: "gcc".into() }, &src, &build, &|| flag.load(Ordering::SeqCst))
+        });
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+        assert_eq!(out.run.unwrap().code, None);
+    }
+
+    #[test]
+    fn a_failed_link_without_main_is_explained() {
+        let raw = "crt0.o: in function `__main': undefined reference to `WinMain'
+collect2: error: ld returned 1 exit status
+";
+        for (code, want) in [("", "p.c ist leer – schreib zuerst int main(void) { … }"), ("int f(void){return 1;}", "Es fehlt die Funktion main")] {
+            let (src, build) = site("nomain", code);
+            let tc = FakeToolchain::default();
+            *tc.compile.lock().unwrap() = Some(Ok(Compiled { ok: false, stderr: raw.into() }));
+            let out = execute(&tc, &src, &build);
+            assert_eq!(out.explained.as_deref(), Some(want));
+            assert!(out.raw_error.is_some(), "the raw text stays for the dim lines");
+        }
     }
 }

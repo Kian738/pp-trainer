@@ -1,7 +1,9 @@
 //! The result panel's text: output, his prediction, warnings, what the script says.
 //! Built as styled lines, wrapped to the panel width; scrolling is the panel's business.
 
+use super::blocks::{self, Mode};
 use super::wrap::wrap_line;
+use crate::markup;
 use super::{bold, dim};
 use crate::app::{App, FileResult};
 use crate::compare::{Comparison, Verdict};
@@ -32,7 +34,7 @@ fn green_bold() -> Style {
 pub fn lines(app: &App, r: &FileResult, file: &str, width: usize) -> Vec<Line<'static>> {
     let mut out: Vec<Line<'static>> = Vec::new();
     body(&mut out, app, r);
-    script(&mut out, app.content.as_ref(), file, r.outcome.run.as_ref().filter(|_| r.outcome.compiled()).map(|x| x.stdout.as_str()));
+    script(&mut out, app.content.as_ref(), file, r.outcome.run.as_ref().filter(|_| r.outcome.compiled()).map(|x| x.stdout.as_str()), width);
     out.into_iter().flat_map(|l| wrap_line(l, width)).collect()
 }
 
@@ -61,10 +63,10 @@ fn body(lines: &mut Vec<Line<'static>>, app: &App, r: &FileResult) {
     }
     let Some(run) = &o.run else { return };
     section(lines, "Ausgabe", Some(exit_span(run)));
-    output(lines, run, r.comparison.as_ref());
     if reads_stdin(&app.code) {
-        lines.push(Line::from(Span::styled("liest Eingabe – hier leer", dim())));
+        lines.push(Line::from(Span::styled(STDIN_NOTE, yellow())));
     }
+    output(lines, run, r.comparison.as_ref());
     if !run.stderr.trim().is_empty() {
         lines.extend(run.stderr.lines().map(|l| Line::from(Span::styled(visible_controls(&strip_paths(l)), red()))));
     }
@@ -103,9 +105,18 @@ fn write_verdict(lines: &mut Vec<Line<'static>>, reference: Option<&str>, stdout
     }
 }
 
+/// Above the output of a program that reads stdin: pp gives it none, so its values are junk.
+const STDIN_NOTE: &str = "liest Eingabe (scanf) – pp gibt keine Eingabe, die Werte sind zufällig";
+
 fn failed_build(lines: &mut Vec<Line<'static>>, o: &Outcome) {
     let links = o.raw_error.as_deref().map(present::link_issues).unwrap_or_default();
-    if !links.is_empty() {
+    if let Some(why) = &o.explained {
+        section(lines, "Verlinkt nicht", None);
+        lines.push(Line::from(Span::styled(why.clone(), red())));
+        if let Some(raw) = &o.raw_error {
+            lines.extend(present::raw_lines(raw).into_iter().map(|l| Line::from(Span::styled(l, dim()))));
+        }
+    } else if !links.is_empty() {
         section(lines, "Verlinkt nicht", None);
         lines.extend(links.iter().map(|i| Line::from(Span::styled(i.text(), red()))));
     } else {
@@ -235,7 +246,7 @@ fn expected<'a>(c: &'a Content, file: &str) -> Option<&'a str> {
 
 /// The script's own words: whether its output matches, and its explanation. Each part is
 /// left out when the content has nothing for it.
-fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdout: Option<&str>) {
+fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdout: Option<&str>, width: usize) {
     let Some(c) = c else { return };
     if let (Some(want), Some(out)) = (expected(c, file), stdout)
         && normalized(want) != normalized(out)
@@ -247,7 +258,8 @@ fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdou
     if !c.explain.trim().is_empty() {
         lines.push(Line::default());
         lines.push(Line::from(Span::styled("Skript", bold())));
-        lines.extend(c.explain.trim_end().lines().map(|l| Line::from(l.to_string())));
+        let doc = blocks::render(&markup::parse(c.explain.trim_end()), width, Mode::Task, &markup::label_of, 0);
+        lines.extend(doc.rows.into_iter().map(|r| r.line));
     }
 }
 
@@ -268,18 +280,18 @@ mod tests {
     #[test]
     fn the_script_part_says_only_what_there_is() {
         let mut l = Vec::new();
-        script(&mut l, Some(&content("", "")), "p.c", Some("x\n"));
+        script(&mut l, Some(&content("", "")), "p.c", Some("x\n"), 80);
         assert!(l.is_empty(), "empty expected and empty explain: nothing");
-        script(&mut l, Some(&content("  \n", "Warum.")), "p.c", Some("x\n"));
+        script(&mut l, Some(&content("  \n", "Warum.")), "p.c", Some("x\n"), 80);
         assert_eq!(text(&l), ["", "Skript", "Warum."], "blank expected counts as absent");
         let mut l = Vec::new();
-        script(&mut l, Some(&content("a: 1  \n\n", "")), "p.c", Some("a: 1\n"));
+        script(&mut l, Some(&content("a: 1  \n\n", "")), "p.c", Some("a: 1\n"), 80);
         assert!(l.is_empty(), "a match is shown under the output, not here");
         let mut l = Vec::new();
-        script(&mut l, Some(&content("a: 1", "")), "p.c", Some("a: 2\n"));
+        script(&mut l, Some(&content("a: 1", "")), "p.c", Some("a: 2\n"), 80);
         assert_eq!(text(&l), ["", "Im Skript:", "a: 1"]);
         let mut l = Vec::new();
-        script(&mut l, Some(&content("a: 1", "")), "q.c", Some("a: 2\n"));
+        script(&mut l, Some(&content("a: 1", "")), "q.c", Some("a: 2\n"), 80);
         assert!(l.is_empty(), "no entry for this file");
     }
 

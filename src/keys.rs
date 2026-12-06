@@ -29,6 +29,7 @@ pub fn map(ev: KeyEvent) -> Option<Key> {
         KeyCode::Backspace if ctrl || alt => Key::DeleteWord,
         KeyCode::Backspace => Key::Backspace,
         KeyCode::Delete => Key::Delete,
+        KeyCode::Enter if shift => Key::ShiftEnter,
         KeyCode::Enter => Key::Enter,
         // Esc always reaches the program, in VS Code too: it opens and closes the menu.
         KeyCode::Esc => Key::Menu,

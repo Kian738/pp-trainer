@@ -15,8 +15,8 @@ impl App {
         self.hint = Some(text.to_string());
     }
 
-    /// ↑ ↓ and the wheel over the panel: a line (or `page`) at a time. The result is anchored at
-    /// its top, the task at its bottom, so "up" means the opposite for the two.
+    /// ↑ ↓ and the wheel over the panel: a line (or `page`) at a time. Both open at their
+    /// top; the task's offset counts lines hidden below, so "up" raises it.
     pub(super) fn scroll_panel(&mut self, up: bool, lines: usize) {
         let m = self.metrics.borrow().clone();
         match self.phase {
@@ -25,7 +25,7 @@ impl App {
                     if up { self.result_off.saturating_sub(lines) } else { (self.result_off + lines).min(m.result_max) };
             }
             Phase::Predict | Phase::Running => {
-                let at = self.task_off.unwrap_or(m.text_end_off).min(m.task_max.max(m.text_end_off));
+                let at = self.task_off.unwrap_or(m.task_max).min(m.task_max.max(m.text_end_off));
                 let to = if up { (at + lines).min(m.task_max.max(m.text_end_off)) } else { at.saturating_sub(lines) };
                 self.task_off = Some(to);
             }

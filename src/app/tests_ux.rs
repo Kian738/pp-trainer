@@ -153,18 +153,18 @@ fn saving_a_filled_gap_runs_it() {
 fn panel_scroll_is_clamped_and_resets_with_the_example() {
     let mut r = rig();
     *r.app.metrics.borrow_mut() = Metrics { task_max: 20, text_end_off: 3, result_max: 5, page: 10, ..Metrics::default() };
+    r.app.on_key(Key::Down);
+    assert_eq!(r.app.task_off, Some(19), "a fresh task is at its top: down moves one line toward the end");
     r.app.on_key(Key::Up);
-    assert_eq!(r.app.task_off, Some(4), "up shows earlier text");
+    assert_eq!(r.app.task_off, Some(20), "up is back at the top");
     r.app.on_key(Key::PanelPageUp);
-    r.app.on_key(Key::PanelPageUp);
-    r.app.on_key(Key::PanelPageUp);
-    assert_eq!(r.app.task_off, Some(20));
+    assert_eq!(r.app.task_off, Some(20), "clamped at the top");
     for _ in 0..30 {
         r.app.on_key(Key::Down);
     }
     assert_eq!(r.app.task_off, Some(0));
     r.app.on_key(Key::PageDown);
-    assert_eq!(r.app.task_off, None, "a new example starts at the end of its text");
+    assert_eq!(r.app.task_off, None, "a new example starts at the top of its text");
     r.app.goto(1);
     let job = the_run(r.app.on_key(Key::Enter));
     r.app.on_outcome(&job, ran("x"));

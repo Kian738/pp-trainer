@@ -48,27 +48,40 @@ fn action(item: &MenuItem, hovered: bool) -> Line<'static> {
     if hovered { line.style(Style::default().add_modifier(Modifier::REVERSED)) } else { line }
 }
 
-/// Rows of the box without "So geht's" (the actions, the keys, the closing line, the borders).
-fn rows_without_so(items: usize, write: bool) -> u16 {
-    (2 + items + 1 + 1 + TASTEN.len() + write as usize + 1 + 1) as u16
+/// Rows of the box: the actions and the closing line always (`base`); the key section and then
+/// "So geht's" only when the height has room for them.
+fn rows_for(items: usize, write: bool, keys: bool, so: bool) -> u16 {
+    let base = 2 + items + 1 + 1;
+    let keys_rows = if keys { 1 + 1 + TASTEN.len() + write as usize } else { 0 };
+    let so_rows = if keys && so { 1 + 1 + SO.len() } else { 0 };
+    (base + keys_rows + so_rows) as u16
+}
+
+/// What fits in `height` rows: (the key section, "So geht's").
+fn sections_for(items: usize, write: bool, height: u16) -> (bool, bool) {
+    let keys = rows_for(items, write, true, false) <= height;
+    let so = rows_for(items, write, true, true) <= height;
+    (keys, keys && so)
 }
 
 /// Draws the box centred in `area`; the action rows become buttons in `hits.menu_rows` and the
-/// box itself `hits.menu` (a click outside closes it).
+/// box itself `hits.menu` (a click outside closes it). The box and a cell of margin around it are
+/// cleared, so nothing of the screen below shows at its edges.
 pub fn draw(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     let items = app.menu_items();
     let write = app.is_write();
-    let short = rows_without_so(items.len(), write);
-    let with_so = area.height > short + 1 + 1 + SO.len() as u16;
+    let (with_keys, with_so) = sections_for(items.len(), write, area.height);
     let mut lines: Vec<Line<'static>> = items
         .iter()
         .map(|i| action(i, app.hover == Some(Hover::Key(i.key))))
         .collect();
-    lines.push(Line::default());
-    lines.push(heading("Tasten"));
-    lines.extend(TASTEN.iter().map(|(k, v)| entry(k, v)));
-    if write {
-        lines.push(entry(TASTEN_WRITE.0, TASTEN_WRITE.1));
+    if with_keys {
+        lines.push(Line::default());
+        lines.push(heading("Tasten"));
+        lines.extend(TASTEN.iter().map(|(k, v)| entry(k, v)));
+        if write {
+            lines.push(entry(TASTEN_WRITE.0, TASTEN_WRITE.1));
+        }
     }
     if with_so {
         lines.push(Line::default());
@@ -81,7 +94,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     let w = MAX_WIDTH.min(area.width);
     let h = (lines.len() as u16 + 2).min(area.height);
     let r = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
-    f.render_widget(Clear, r);
+    f.render_widget(Clear, super::margin(r, area));
     let block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).title(Span::styled(" Menü ", bold()));
     let inner = block.inner(r);
     f.render_widget(block, r);
@@ -99,8 +112,17 @@ mod tests {
     #[test]
     fn the_short_box_is_what_an_80_by_24_terminal_has_room_for() {
         // All eight actions and the write keys: 2 + 8 + 1 + 1 + 6 + 1 + 1 + 1 = 21 rows.
-        assert_eq!(rows_without_so(8, true), 21);
-        assert!(rows_without_so(8, true) <= 24);
+        assert_eq!(rows_for(8, true, true, false), 21);
+        assert_eq!(sections_for(8, true, 24), (true, false));
+        assert_eq!(sections_for(8, true, 32), (true, true));
+    }
+
+    #[test]
+    fn a_low_screen_drops_so_then_the_keys_never_the_actions() {
+        assert_eq!(sections_for(8, true, 16), (false, false));
+        assert_eq!(sections_for(4, false, 19), (true, false));
+        assert_eq!(sections_for(8, true, 12), (false, false));
+        assert!(rows_for(8, true, false, false) <= 16);
     }
 
     /// Each entry is one row: the key column (17) and the text fit the box's inner width (58).

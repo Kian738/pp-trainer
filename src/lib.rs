@@ -4,6 +4,7 @@
 pub mod app;
 pub mod build;
 pub mod catalog;
+pub mod clipboard;
 pub mod cli;
 pub mod compare;
 pub mod content;
@@ -16,8 +17,10 @@ pub mod highlight;
 pub mod input;
 pub mod keys;
 pub mod list;
+pub mod markup;
 pub mod order;
 pub mod present;
+pub mod reader;
 pub mod restore;
 pub mod schedule;
 pub mod session;

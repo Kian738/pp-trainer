@@ -1,15 +1,20 @@
-//! The right-hand panel. Before the run: the task, scrolled from its bottom, above a fixed
+//! The right-hand panel. Before the run: the task, opened at its top, above a fixed
 //! block with the mode and, for a prediction, the field. After the run: the result, scrolled
 //! from its top, and the task again below it, so he can still read what was asked.
 
 use super::{ACCENT, bold, dim, measure, result, task};
-use crate::app::{App, Phase};
+use super::blocks::Action;
+use crate::app::{App, Hover, Phase};
 use crate::figures::{Gallery, visible_band};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph};
+
+/// Rows of the stacked panel: two border rows, the mode line, the blank, the prompt, the hint
+/// and two rows of task text.
+pub const MIN_PANEL: u16 = 8;
 
 /// The colour of the write mode word (predictions use ACCENT).
 pub const WRITE: Color = Color::Magenta;
@@ -84,32 +89,42 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
     let inner = measure::text_area(panel);
     let width = inner.width as usize;
     let write = app.is_write();
-    let mut fixed: Vec<Line> = Vec::new();
+    // Each row has a rank: when the panel is too short the highest ranks go first, so the prompt
+    // (rank 0) is never pushed out, then the mode line, then the rest.
+    let mut fixed: Vec<(Line, u8)> = Vec::new();
     if write {
-        fixed.push(write_line(app));
+        fixed.push((write_line(app), 0));
     } else {
-        fixed.push(Line::from(vec![Span::styled("Vorhersagen", bold().fg(ACCENT)), Span::styled(" · Was gibt es aus?", bold())]));
+        fixed.push((Line::from(vec![Span::styled("Vorhersagen", bold().fg(ACCENT)), Span::styled(" · Was gibt es aus?", bold())]), 2));
     }
-    fixed.push(Line::default());
-    // Row and column of the cursor in the field, when there is one.
-    let mut cursor = None;
+    fixed.push((Line::default(), 3));
+    let mut cursor_x = None;
     if !write {
         let text_width = inner.width.saturating_sub(2) as usize;
-        let (shown, cursor_x) = visible(&app.input.text, app.input.cursor, text_width);
-        cursor = Some((fixed.len(), cursor_x));
-        fixed.push(Line::from(vec![Span::styled("› ", bold().fg(ACCENT)), Span::raw(shown)]));
+        let (shown, x) = visible(&app.input.text, app.input.cursor, text_width);
+        cursor_x = Some(x);
+        fixed.push((Line::from(vec![Span::styled("› ", bold().fg(ACCENT)), Span::raw(shown)]), 0));
         if app.input.text.is_empty() {
-            fixed.push(Line::from(Span::styled("Tippen oder nur denken.", dim())));
+            fixed.push((Line::from(Span::styled("Tippen oder nur denken.", dim())), 4));
         }
     }
     if app.phase == Phase::Running && !write {
-        fixed.push(Line::default());
-        fixed.push(Line::from(Span::styled("kompiliert und läuft …", dim())));
+        fixed.push((Line::default(), 5));
+        fixed.push((Line::from(Span::styled("kompiliert und läuft …", dim())), 5));
     }
     if let Some(e) = &app.error {
-        fixed.push(Line::default());
-        fixed.extend(task::wrap(e, width, Style::default().fg(Color::Red)));
+        fixed.push((Line::default(), 5));
+        fixed.extend(task::wrap(e, width, Style::default().fg(Color::Red)).into_iter().map(|l| (l, 5)));
     }
+    for rank in (1..=5).rev() {
+        if fixed.len() <= inner.height as usize {
+            break;
+        }
+        fixed.retain(|(_, r)| *r != rank);
+    }
+    // Row of the cursor in the field, when there is one.
+    let cursor = cursor_x.and_then(|x| fixed.iter().position(|(_, r)| *r == 0).map(|row| (row, x)));
+    let fixed: Vec<Line> = fixed.into_iter().map(|(l, _)| l).collect();
     let fixed_h = (fixed.len() as u16).min(inner.height);
     let bottom = Rect { y: inner.bottom() - fixed_h, height: fixed_h, ..inner };
     let top = Rect { height: inner.height - fixed_h, ..inner };
@@ -126,21 +141,43 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
     }
 }
 
-/// The task area: bottom-anchored. `task_off` counts lines hidden below; `None` is the end of
-/// the text. A dim `↑ N Absätze davor` takes the top row while something is hidden above.
+/// The task area. `task_off` counts lines hidden below; `None` is the top of the text. A dim
+/// `↑ N Absätze davor` takes the top row while something is hidden above, a dim `↓ mehr` the
+/// last row while something is hidden below.
 /// `panel_h` is the height of the whole panel, which the figures are fitted to.
 fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, panel_h: usize) {
-    let h = area.height as usize;
     let t = task::build(app, gallery, area.width as usize, panel_h);
-    let len = t.lines.len();
+    // The sticky header takes the first row; the text scrolls beneath it.
+    let head_h = u16::from(t.header && area.height > 1);
+    let head_area = Rect { height: head_h, ..area };
+    let area = Rect { y: area.y + head_h, height: area.height - head_h, ..area };
+    let h = area.height as usize;
+    // The blank line after the text is the gap above the fixed block; a short area keeps the
+    // last line of the text instead.
+    let mut len = t.lines.len();
+    if h < 4 && len == t.text_len && t.slots.is_empty() && len > 1 && t.lines[len - 1].width() == 0 {
+        len -= 1;
+    }
     let task_max = len.saturating_sub(h);
-    let text_end_off = len - t.text_len;
-    let off = if len <= h { 0 } else { app.task_off.unwrap_or(text_end_off).min(task_max) };
-    let end = len - off;
-    let mut start = end.saturating_sub(h);
+    // The last text line stays visible with the `↓ mehr` row under it: one line less is hidden.
+    let text_end_off = len.saturating_sub(t.text_len).saturating_sub(1);
+    // A fresh task opens at its top (the davor line, then the section heading), read top-down
+    // like the script; opening at its end cut into the middle of listings.
+    let off = if len <= h { 0 } else { app.task_off.unwrap_or(task_max).min(task_max) };
+    // Text hidden below takes the last row for a dim `↓ mehr`; the window above it keeps its
+    // top, so one scrolled line moves the text by one line.
+    // (A very short area keeps its rows for the text.)
+    let below = off > 0 && h >= 3;
+    let end = len - off - usize::from(below);
+    let rows = h - usize::from(below);
+    let mut start = end.saturating_sub(rows);
     let marker = start > 0;
     if marker {
-        start = end.saturating_sub(h - 1);
+        start = end.saturating_sub(rows.saturating_sub(1));
+        // A blank row right under the marker is only the gap between two paragraphs: leave it out.
+        if start + 1 < end && t.lines[start].width() == 0 {
+            start += 1;
+        }
     }
     {
         let mut m = app.metrics.borrow_mut();
@@ -149,13 +186,22 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
         m.page = h;
         m.figures = t.slots.iter().map(|s| len.saturating_sub(s.start + h - 1).min(task_max)).collect();
     }
-    let body_y = area.y + u16::from(marker);
-    let visible: Vec<Line> = t.lines[start..end].to_vec();
+    // The marker sits right above the text it counts; the text hangs from the bottom.
+    let body_bottom = area.bottom() - u16::from(below);
+    let body_y = if marker { body_bottom - (end - start) as u16 } else { area.y };
+    if head_h > 0 {
+        f.render_widget(Paragraph::new(task::header_line(app.content.as_ref(), t.meta.get(start), area.width as usize)), head_area);
+    }
+    let mut visible: Vec<Line> = t.lines[start..end].to_vec();
+    clickable_rows(app, &t, start, &mut visible, Rect { y: body_y, height: (end - start) as u16, ..area });
     f.render_widget(Paragraph::new(visible), Rect { y: body_y, height: (end - start) as u16, ..area });
     if marker {
         let n = t.paras.iter().filter(|&&p| p < start).count().max(1);
         let text = format!("↑ {n} {} davor", if n == 1 { "Absatz" } else { "Absätze" });
-        f.render_widget(Paragraph::new(Line::from(Span::styled(text, dim()))), Rect { height: 1, ..area });
+        f.render_widget(Paragraph::new(Line::from(Span::styled(text, dim()))), Rect { y: body_y - 1, height: 1, ..area });
+    }
+    if below {
+        f.render_widget(Paragraph::new(Line::from(Span::styled("↓ mehr", dim()))), Rect { y: area.bottom() - 1, height: 1, ..area });
     }
     // A figure is drawn from the rows of it that are on screen, however little that is.
     for s in &t.slots {
@@ -165,6 +211,34 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
         gallery.draw_band(f, &s.path, r, first, s.rows);
     }
 }
+
+/// Records the rows of `t[start..]` that a click acts on (for the hit list) and draws the one
+/// under the pointer reversed; for a command it says what the click does.
+fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'static>], rows: Rect) {
+    let mut m = app.metrics.borrow_mut();
+    for (k, line) in visible.iter_mut().enumerate() {
+        let Some(action) = t.meta.get(start + k).and_then(|x| x.action.clone()) else { continue };
+        let index = m.actions.len();
+        if app.hover == Some(Hover::Action(index)) {
+            // The whole row is reversed, so it reads as one button.
+            let width = rows.width as usize;
+            let hint = if matches!(action, Action::Copy(_)) && line.width() + 2 + COPY_HINT.chars().count() <= width { COPY_HINT } else { "" };
+            let gap = width.saturating_sub(line.width() + hint.chars().count());
+            line.spans.push(Span::raw(" ".repeat(gap)));
+            if !hint.is_empty() {
+                line.spans.push(Span::styled(hint, dim()));
+            }
+            for span in &mut line.spans {
+                span.style = span.style.add_modifier(Modifier::REVERSED);
+            }
+        }
+        m.action_rects.push(Rect { y: rows.y + k as u16, height: 1, ..rows });
+        m.actions.push(action);
+    }
+}
+
+/// Said on a hovered command row.
+const COPY_HINT: &str = "klicken kopiert";
 
 /// The part of `text` that fits `width`, scrolled so the cursor stays visible.
 fn visible(text: &str, cursor: usize, width: usize) -> (String, usize) {

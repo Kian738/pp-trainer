@@ -100,6 +100,17 @@ Times are RFC 3339 local time. `active: false` means pp was quit cleanly. Treat
 `active: true` with `updated` older than ~15 minutes as a session that ended without a
 clean quit (terminal closed).
 
+## Skript lesen
+
+With `script.md` next to the example files (format: `docs/content-format.md`), the menu (Esc)
+has `s` Skript lesen: the whole script, full screen, at the example's section.
+
+- `↑ ↓`, `PgUp` `PgDn`, `Leertaste`, `Pos1` `Ende`, mouse wheel — scroll; drag the scrollbar at the right edge (it snaps to headings)
+- `/` — search (Enter, Shift+Enter or `↑ ↓` step through the hits, Esc closes the field)
+- `Strg+L` — section list: type to filter, Enter jumps
+- click a command in a terminal box — copies it alone (no prompt, no comment)
+- `Esc` — back to the example, exactly as it was
+
 ## Content
 
 The task text, the script's own output and its explanation come from the course material, so

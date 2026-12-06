@@ -66,11 +66,12 @@ pub fn next(examples: &[Example], cards: &Cards, from: Option<usize>) -> Option<
         .or_else(|| order().find(|&i| card(i).is_some_and(Card::is_open)))
 }
 
-/// Per chapter: `(chapter, moved on from at least once, total)`, in course order.
+/// Per chapter: `(chapter, erledigt, total)`, in course order. Erledigt means the last mark is
+/// done, so the number agrees with the word `erledigt` in the header and in the list.
 pub fn progress(examples: &[Example], cards: &Cards) -> Vec<(u32, usize, usize)> {
     let mut out: Vec<(u32, usize, usize)> = Vec::new();
     for e in examples {
-        let seen = cards.get(&e.name).is_some_and(|c| c.seen.is_some()) as usize;
+        let seen = (state_word(cards.get(&e.name)) == "erledigt") as usize;
         match out.last_mut() {
             Some(last) if last.0 == e.chapter => {
                 last.1 += seen;
@@ -161,6 +162,21 @@ mod tests {
         let e = ex(&["04.01a", "04.01b", "05.01a"]);
         let mut cards = Cards::new();
         cards.insert("04.01b".into(), rec(Mark::Open));
+        assert_eq!(progress(&e, &cards), [(4, 0, 2), (5, 0, 1)], "seen and open is not done");
+        cards.insert("04.01a".into(), rec(Mark::Done));
         assert_eq!(progress(&e, &cards), [(4, 1, 2), (5, 0, 1)]);
+    }
+
+    /// Guard for the class: the header number is exactly the examples the list calls erledigt.
+    #[test]
+    fn progress_counts_what_the_list_calls_erledigt() {
+        let e = ex(&["04.01a", "04.01b", "04.01c", "05.01a"]);
+        let mut cards = Cards::new();
+        cards.insert("04.01a".into(), rec(Mark::Done));
+        cards.insert("04.01b".into(), rec(Mark::Open));
+        cards.insert("05.01a".into(), record(&rec(Mark::Open), Mark::Done, day(2)));
+        let done = progress(&e, &cards).iter().map(|c| c.1).sum::<usize>();
+        let words = e.iter().filter(|x| state_word(cards.get(&x.name)) == "erledigt").count();
+        assert_eq!(done, words);
     }
 }

@@ -56,7 +56,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(dim())
-        .title(file_tabs(app));
+        .title(file_tabs(app, area.width.saturating_sub(2) as usize));
     let block = if total > inner_h {
         let pos = format!(" {}–{} / {total} ", scroll as usize + 1, (scroll as usize + inner_h).min(total));
         block.title_bottom(Line::from(Span::styled(pos, dim())).right_aligned())
@@ -66,24 +66,62 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines).block(block).scroll((scroll, 0)), area);
 }
 
-/// The pane says it is read-only and how to change it, then the files: ` p.c ` for one file;
-/// ` p1.c · p2.c · … ` with the current one bold and a dot on files that ran.
-fn file_tabs(app: &App) -> Line<'static> {
+/// What the pane is for, longest wording first: a prediction example is read here, a write task
+/// is edited in VS Code. The shorter ones are for narrow panes.
+fn pane_words(write: bool) -> &'static [&'static str] {
+    if write {
+        &["Code · in VS Code bearbeiten", "Code · in VS Code", "Code"]
+    } else {
+        &["Code · nur lesen", "Code"]
+    }
+}
+
+/// The pane's title: what it is, then the files (` p.c ` for one; ` p1.c  p2.c ` with the
+/// current one bold and a check on files that ran). `width` is what fits between the corners.
+/// Tabs that do not fit scroll so the current one stays visible, and a dim `+N` says how many
+/// are hidden.
+fn file_tabs(app: &App, width: usize) -> Line<'static> {
     let Some(e) = app.current() else { return Line::default() };
-    let mut spans = vec![
-        Span::raw(" "),
-        Span::styled("Code · nur lesen", bold()),
-        Span::raw("   "),
-    ];
-    for (i, f) in e.files.iter().enumerate() {
+    let many = e.files.len() > 1;
+    let tabs: Vec<(String, bool)> = e
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (format!("{f}{}", if app.results.contains_key(f) && many { "✓" } else { "" }), i == app.file))
+        .collect();
+    let w = |s: &str| s.chars().count();
+    // The words give way first, but never below the bare "Code" and the current tab.
+    let current = tabs.get(app.file).map_or(0, |t| w(&t.0));
+    let words = pane_words(app.is_write());
+    let word = words.iter().find(|x| 1 + w(x) + 3 + current < width).unwrap_or(&words[words.len() - 1]);
+    let budget = width.saturating_sub(1 + w(word) + 3 + 1);
+    // The first tab to show: the earliest start from which the current tab is in view.
+    let span = |from: usize, to: usize| -> usize { tabs[from..to].iter().map(|t| w(&t.0)).sum::<usize>() + 2 * (to - from).saturating_sub(1) };
+    let fits = |from: usize, to: usize| {
+        let hidden = tabs.len() - (to - from);
+        span(from, to) + if hidden > 0 { 1 + w(&format!("+{hidden}")) } else { 0 } <= budget
+    };
+    let (mut from, mut to) = (0, tabs.len());
+    'find: for s in 0..=app.file.min(tabs.len().saturating_sub(1)) {
+        for e in (s + 1..=tabs.len()).rev() {
+            if e > app.file && fits(s, e) {
+                (from, to) = (s, e);
+                break 'find;
+            }
+        }
+        (from, to) = (s, (s + 1).min(tabs.len()));
+    }
+    let mut spans = vec![Span::raw(" "), Span::styled(*word, bold()), Span::raw("   ")];
+    for (i, (name, cur)) in tabs[from..to].iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled("  ", dim()));
         }
-        let ran = app.results.contains_key(f) && e.files.len() > 1;
-        let style = if i == app.file { bold().fg(ACCENT) } else { dim() };
-        spans.push(Span::styled(format!("{f}{}", if ran { "✓" } else { "" }), style));
+        spans.push(Span::styled(name.clone(), if *cur { bold().fg(ACCENT) } else { dim() }));
     }
-    if e.files.len() > 1 {
+    let hidden = tabs.len() - (to - from);
+    if hidden > 0 {
+        spans.push(Span::styled(format!(" +{hidden}"), dim()));
+    } else if many && Line::from(spans.clone()).width() + "   Tab ".len() < width {
         spans.push(Span::styled("   Tab ", dim()));
     } else {
         spans.push(Span::raw(" "));

@@ -14,6 +14,16 @@ pub struct Figure {
     pub file: String,
 }
 
+/// Script text between the previous example and this one's task (see `docs/content-format.md`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Before {
+    pub from: String,
+    pub to: String,
+    /// 0-based line in `script.md` where it starts.
+    pub line: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Content {
@@ -27,7 +37,13 @@ pub struct Content {
     pub expected: BTreeMap<String, String>,
     pub explain: String,
     pub figures: Vec<Figure>,
+    pub before: Option<Before>,
+    /// 0-based line in `script.md` where `task` starts.
+    pub line: Option<usize>,
 }
+
+/// The file with the whole script, next to the example files.
+pub const SCRIPT: &str = "script.md";
 
 pub trait ContentSource {
     fn get(&self, id: &str) -> Option<Content>;
@@ -35,6 +51,10 @@ pub trait ContentSource {
     fn dir_of(&self, id: &str) -> Option<PathBuf>;
     /// The file name of a content file for `id` that exists but does not parse.
     fn error(&self, _id: &str) -> Option<String> {
+        None
+    }
+    /// The whole script (`script.md`) and the folder it is in, if there is one.
+    fn script(&self) -> Option<(String, PathBuf)> {
         None
     }
 }
@@ -70,6 +90,10 @@ impl ContentSource for FsContent {
         let name = format!("{id}.json");
         self.dirs.iter().any(|d| d.join(&name).is_file()).then_some(name)
     }
+
+    fn script(&self) -> Option<(String, PathBuf)> {
+        self.dirs.iter().find_map(|d| Some((std::fs::read_to_string(d.join(SCRIPT)).ok()?, d.clone())))
+    }
 }
 
 /// Nothing at all.
@@ -97,9 +121,14 @@ pub mod fake {
     pub struct MemContent {
         map: Rc<RefCell<HashMap<String, (PathBuf, Content)>>>,
         broken: Rc<RefCell<HashMap<String, String>>>,
+        script: Rc<RefCell<Option<String>>>,
     }
 
     impl MemContent {
+        pub fn put_script(&self, text: &str) {
+            *self.script.borrow_mut() = Some(text.into());
+        }
+
         pub fn put_broken(&self, id: &str, file: &str) {
             self.broken.borrow_mut().insert(id.into(), file.into());
         }
@@ -120,6 +149,10 @@ pub mod fake {
 
         fn error(&self, id: &str) -> Option<String> {
             self.broken.borrow().get(id).cloned()
+        }
+
+        fn script(&self) -> Option<(String, PathBuf)> {
+            self.script.borrow().clone().map(|s| (s, PathBuf::from("c")))
         }
     }
 }
@@ -151,6 +184,18 @@ mod tests {
         assert_eq!(c.page, 0);
         assert!(c.expected.is_empty() && c.explain.is_empty());
         assert_eq!(c.figures[0].file, "a-1.png");
+    }
+
+    #[test]
+    fn before_and_line_are_optional() {
+        let d = tmp("before");
+        std::fs::write(d.join("a.json"), r#"{"line":12,"before":{"from":"3.3","to":"4.4","line":120}}"#).unwrap();
+        let c = FsContent { dirs: vec![d.clone()] }.get("a").unwrap();
+        assert_eq!(c.line, Some(12));
+        assert_eq!(c.before, Some(Before { from: "3.3".into(), to: "4.4".into(), line: 120 }));
+        assert_eq!(FsContent { dirs: vec![d.clone()] }.script(), None, "no script.md");
+        std::fs::write(d.join(SCRIPT), "# 1 K").unwrap();
+        assert_eq!(FsContent { dirs: vec![d.clone()] }.script(), Some(("# 1 K".into(), d)));
     }
 
     #[test]

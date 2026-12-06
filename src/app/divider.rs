@@ -21,6 +21,9 @@ impl App {
 
     /// He let go: the width is kept for the next start.
     pub fn end_drag(&mut self) -> bool {
+        if let Some(r) = self.reader.as_mut() {
+            return r.drag.take().is_some();
+        }
         if !std::mem::take(&mut self.dragging) {
             return false;
         }

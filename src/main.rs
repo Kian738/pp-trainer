@@ -12,7 +12,9 @@ use pp::{cli, course, editor, keys, restore, start, ui, watch};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseButton, MouseEventKind};
 use ratatui::crossterm::{execute, terminal};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -61,6 +63,7 @@ fn run() -> Result<(), String> {
     .map_err(|e| format!("{}: {e}", root.display()))?;
     app.state.root = Some(root.clone());
     app.set_vscode(env.in_vscode());
+    app.set_clipboard(Box::new(pp::clipboard::SystemClipboard));
     let term_name = std::env::var("TERM").ok();
     app.still = ui::still(std::env::var_os("NO_COLOR").is_some(), term_name.as_deref(), std::env::var_os("PP_REDUCED_MOTION").is_some());
 
@@ -129,6 +132,8 @@ struct Pool {
     done_tx: Sender<(Job, Outcome)>,
     done: Receiver<(Job, Outcome)>,
     run: Sender<Job>,
+    /// Runs sent and not yet taken by the worker: while there is one, the running program is stopped.
+    pending: Arc<AtomicUsize>,
     prebuild: Sender<Job>,
     worker: JoinHandle<()>,
     prebuilder: JoinHandle<()>,
@@ -137,16 +142,18 @@ struct Pool {
 impl Pool {
     fn start(build: PathBuf) -> Self {
         let (done_tx, done) = mpsc::channel();
-        let (run, worker) = spawn_worker(done_tx.clone(), build.clone());
+        let pending = Arc::new(AtomicUsize::new(0));
+        let (run, worker) = spawn_worker(done_tx.clone(), build.clone(), pending.clone());
         let (prebuild, prebuilder) = spawn_prebuilder(build.clone());
-        Pool { build, done_tx, done, run, prebuild, worker, prebuilder }
+        Pool { build, done_tx, done, run, pending, prebuild, worker, prebuilder }
     }
 
     /// Restarts what died. True when a run may have been lost.
     fn revive(&mut self) -> bool {
         let mut lost = false;
         if self.worker.is_finished() {
-            (self.run, self.worker) = spawn_worker(self.done_tx.clone(), self.build.clone());
+            self.pending = Arc::new(AtomicUsize::new(0));
+            (self.run, self.worker) = spawn_worker(self.done_tx.clone(), self.build.clone(), self.pending.clone());
             lost = true;
         }
         if self.prebuilder.is_finished() {
@@ -156,9 +163,9 @@ impl Pool {
     }
 }
 
-fn spawn_worker(done: Sender<(Job, Outcome)>, build: PathBuf) -> (Sender<Job>, JoinHandle<()>) {
+fn spawn_worker(done: Sender<(Job, Outcome)>, build: PathBuf, pending: Arc<AtomicUsize>) -> (Sender<Job>, JoinHandle<()>) {
     let (tx, rx) = mpsc::channel::<Job>();
-    (tx, std::thread::spawn(move || worker(rx, done, build)))
+    (tx, std::thread::spawn(move || worker(rx, done, build, pending)))
 }
 
 // Two threads: runs never queue behind a prebuild of another file. A run of the file that is
@@ -187,9 +194,11 @@ fn prebuilder(jobs: Receiver<Job>, build: PathBuf) {
     }
 }
 
-fn worker(jobs: Receiver<Job>, done: Sender<(Job, Outcome)>, build: PathBuf) {
+fn worker(jobs: Receiver<Job>, done: Sender<(Job, Outcome)>, build: PathBuf, pending: Arc<AtomicUsize>) {
     for job in jobs {
-        let out = exec::execute(&Gcc::from_env(), &job.path, &build);
+        pending.fetch_sub(1, Ordering::SeqCst);
+        // A newer run is queued behind this one: a runaway program is stopped at once.
+        let out = exec::execute_cancellable(&Gcc::from_env(), &job.path, &build, &|| pending.load(Ordering::SeqCst) > 0);
         if done.send((job, out)).is_err() {
             break;
         }
@@ -259,11 +268,15 @@ fn event_loop(
                             let width = (m.column + 1).saturating_sub(hits.code.x);
                             dirty |= app.drag_to(width, hits.auto_code);
                         }
+                        MouseEventKind::Drag(MouseButton::Left) if app.reader_dragging() => dirty |= app.reader_drag_to(m.row),
                         MouseEventKind::Up(MouseButton::Left) => dirty |= app.end_drag(),
                         MouseEventKind::Down(MouseButton::Left) => {
                             dirty = true;
                             pointer = Some((m.column, m.row));
-                            effects.extend(app.on_click(hits.spot(m.column, m.row)));
+                            match hits.spot(m.column, m.row) {
+                                Some(pp::app::Hover::Scrollbar) if app.reader.is_some() => app.reader_press(m.row),
+                                spot => effects.extend(app.on_click(spot)),
+                            }
                         }
                         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                             dirty = true;
@@ -281,6 +294,9 @@ fn event_loop(
                     break;
                 }
             }
+        }
+        if app.toast_expired() {
+            dirty = true;
         }
         if pool.revive() {
             app.on_worker_lost();
@@ -318,7 +334,10 @@ fn event_loop(
             match fx {
                 Effect::Quit => return Ok(()),
                 Effect::Run(job) => {
-                    let _ = pool.run.send(job);
+                    pool.pending.fetch_add(1, Ordering::SeqCst);
+                    if pool.run.send(job).is_err() {
+                        pool.pending.fetch_sub(1, Ordering::SeqCst);
+                    }
                 }
                 Effect::Prebuild(job) => {
                     let _ = pool.prebuild.send(job);

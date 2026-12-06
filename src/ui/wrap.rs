@@ -13,17 +13,29 @@ fn cell_width(c: char) -> usize {
 /// Wraps one styled line to `width` columns. Breaks at the last space of a full row; a word
 /// longer than the row is cut. Leading spaces of the line stay (output is often indented).
 pub fn wrap_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
-    let width = width.max(1);
+    wrap_hanging(line, width, width)
+}
+
+/// Like [`wrap_line`], but the rows after the first are `rest` columns wide (for a prefix
+/// such as a code continuation mark).
+pub fn wrap_hanging(line: Line<'static>, first: usize, rest: usize) -> Vec<Line<'static>> {
+    let (first, rest) = (first.max(1), rest.max(1));
     let cells: Vec<(char, Style)> = line.spans.iter().flat_map(|s| s.content.chars().map(|c| (c, s.style))).collect();
     let mut rows: Vec<Vec<(char, Style)>> = Vec::new();
     let mut row: Vec<(char, Style)> = Vec::new();
     let mut used = 0;
     for cell in cells {
         let w = cell_width(cell.0);
+        let width = if rows.is_empty() { first } else { rest };
         if used + w > width && !row.is_empty() {
             // Carry the unfinished word to the next row when the row has a space to break at.
             let indent = row.iter().position(|c| c.0 != ' ');
-            let space = row.iter().rposition(|c| c.0 == ' ').filter(|&i| cell.0 != ' ' && indent.is_some_and(|f| f < i));
+            // The carried part plus this cell must fit the next row, else the word is cut.
+            let fits = |i: usize| row[i + 1..].iter().map(|c| cell_width(c.0)).sum::<usize>() + w <= rest;
+            let space = row
+                .iter()
+                .rposition(|c| c.0 == ' ')
+                .filter(|&i| cell.0 != ' ' && indent.is_some_and(|f| f < i) && fits(i));
             let carry = match space {
                 Some(i) => {
                     let tail = row.split_off(i + 1);
@@ -110,6 +122,15 @@ mod tests {
         assert_eq!(text(&wrap_line(Line::from("abcdefgh"), 3)), ["abc", "def", "gh"]);
         assert_eq!(text(&wrap_line(Line::from("  indented text"), 8)), ["  indent", "ed text"]);
         assert_eq!(text(&wrap_line(Line::default(), 4)), [""]);
+    }
+
+    #[test]
+    fn hanging_rows_are_narrower() {
+        let got = wrap_hanging(Line::from("aaaa bbbb cccc"), 9, 4);
+        assert_eq!(text(&got), ["aaaa bbbb", "cccc"]);
+        for l in wrap_hanging(Line::from("aaaaaa bbbbbbb"), 12, 4).iter().skip(1) {
+            assert!(l.width() <= 4, "{l:?}");
+        }
     }
 
     #[test]

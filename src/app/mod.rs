@@ -59,6 +59,13 @@ pub enum Key {
     Figure,
     /// Menu `b`: open the current figure in full size.
     OpenFigure,
+    /// Menu `s`: read the script full screen.
+    Script,
+    /// Shift+Enter: the previous match in the reader's search (Enter elsewhere).
+    ShiftEnter,
+    /// One row up or down in the reader (the wheel).
+    ScrollUp,
+    ScrollDown,
     /// Esc: closes the list or the menu, or opens the menu.
     Menu,
     /// Ctrl+C (and the menu's `q`): quit at once.
@@ -74,6 +81,10 @@ pub enum Hover {
     Outside,
     /// The line between the code and the task: drag it to resize.
     Divider,
+    /// A clickable row of the task text (see `Metrics::actions`): index of the row in the last frame.
+    Action(usize),
+    /// The reader's scrollbar.
+    Scrollbar,
 }
 
 /// Work for the shell around the app.
@@ -155,6 +166,11 @@ pub struct Metrics {
     pub figures: Vec<usize>,
     /// Largest code scroll, once the code pane has been drawn.
     pub code_max: Option<usize>,
+    /// The clickable rows of the last frame's task text and where they are (same order).
+    pub actions: Vec<crate::ui::blocks::Action>,
+    pub action_rects: Vec<ratatui::layout::Rect>,
+    /// The last frame was too small to draw (only a message): Esc and Strg+L open nothing.
+    pub too_small: bool,
 }
 
 pub struct App {
@@ -228,6 +244,13 @@ pub struct App {
     pub still: bool,
     /// What the course repository says: new examples, a refused pull.
     pub repo: crate::course::Repo,
+    /// `script.md`, parsed once (the reader and the `davor im Skript` line exist only with it).
+    pub script: Option<crate::reader::Script>,
+    /// The full-screen script reader while it is open.
+    pub reader: Option<crate::reader::Reader>,
+    clipboard: Box<dyn crate::clipboard::Clipboard>,
+    /// The footer's answer to a copy, and when it was given.
+    toast: Option<(String, std::time::Instant)>,
     src: Box<dyn Source>,
     content_src: Box<dyn ContentSource>,
     store: Box<dyn Store>,
@@ -254,6 +277,7 @@ impl App {
             graded: 0,
             runs: 0,
         };
+        let script = content_src.script().map(|(text, dir)| crate::reader::Script { items: crate::markup::parse(&text), dir });
         let mut app = App {
             examples,
             state,
@@ -295,6 +319,10 @@ impl App {
             blink: true,
             still: false,
             repo: crate::course::Repo::default(),
+            script,
+            reader: None,
+            clipboard: Box::new(crate::clipboard::NoClipboard),
+            toast: None,
             src,
             content_src,
             store,
@@ -466,6 +494,10 @@ impl App {
         self.reset_scroll();
         self.queue_prebuild(self.idx, f);
         self.phase = if self.result().is_some() { Phase::Result } else { Phase::Predict };
+        // The prediction of the file he just left is not a prediction for this one.
+        if self.phase == Phase::Predict {
+            self.input.clear();
+        }
     }
 
     /// Rewrites the session marker for a companion app.
@@ -489,6 +521,7 @@ mod menu;
 pub use menu::MenuItem;
 mod nav;
 mod pointer;
+mod reader;
 mod restart;
 mod run;
 mod view;
@@ -500,4 +533,10 @@ mod tests_ux;
 #[cfg(test)]
 mod tests_list;
 #[cfg(test)]
+mod tests_files;
+#[cfg(test)]
 mod tests_menu;
+#[cfg(test)]
+pub(crate) mod tests_reader;
+#[cfg(test)]
+mod tests_reader_keys;

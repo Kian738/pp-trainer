@@ -149,13 +149,14 @@ fn no_examples_is_said_in_words() {
 #[test]
 fn small_terminals_do_not_panic() {
     let mut a = app();
-    for (w, h) in [(60, 20), (30, 8), (10, 4), (1, 1)] {
+    for (w, h) in [(60, 20), (56, 16), (55, 15), (30, 8), (10, 4), (1, 1)] {
         render(&a, w, h);
     }
     answer(&mut a, "x\n", vec![]);
-    for (w, h) in [(60, 20), (30, 8), (10, 4), (1, 1)] {
+    for (w, h) in [(60, 20), (56, 16), (55, 15), (30, 8), (10, 4), (1, 1)] {
         render(&a, w, h);
     }
+    render(&a, 120, 30);
     a.on_key(Key::Menu);
     for (w, h) in [(120, 30), (80, 24), (20, 6)] {
         let (s, _) = render(&a, w, h);
@@ -189,7 +190,9 @@ fn with_content(c: Content) -> App {
 #[test]
 fn task_text_shows_in_predict() {
     let (s, _) = render(&with_content(script("Was druckt dieses Programm?\n\nDenk an die Promotion.")), 120, 24);
-    wants(&s, &["4.6 Funktion printf zur Textausgabe · S. 95", "Was druckt dieses Programm?", "Denk an die Promotion.", "Abbildung · Esc, dann b öffnet sie", "Was gibt es aus?", "Tippen oder nur denken."]);
+    let head = s.lines().find(|l| l.contains("4.6 Funktion printf zur Textausgabe")).expect("the sticky header");
+    assert!(head.find("S. 95").unwrap() > head.find("Textausgabe").unwrap() + 10 && head.trim_end_matches(['│', ' ']).ends_with("S. 95"), "heading left, page right: {head}");
+    wants(&s, &["Was druckt dieses Programm?", "Denk an die Promotion.", "Abbildung · Esc, dann b öffnet sie", "Was gibt es aus?", "Tippen oder nur denken."]);
 }
 
 #[test]
@@ -210,28 +213,40 @@ fn long_task() -> String {
     (0..58).map(|i| format!("Absatz {i}: {}", "wort ".repeat(49).trim_end())).collect::<Vec<_>>().join("\n\n") + "\n\nSCHLUSSWORT am Ende."
 }
 
-#[test]
-fn a_long_task_ends_at_the_question_and_says_what_is_above() {
-    let c = script(&long_task());
-    let words = c.task.split_whitespace().count();
-    assert!(words > 2800, "{words}");
-    let a = with_content(c);
-    let (s, _) = render(&a, 120, 30);
-    wants(&s, &["SCHLUSSWORT am Ende.", "Absätze davor", "Was gibt es aus?", "› ", "Tippen oder nur denken."]);
-    assert!(!s.contains("Absatz 0:"), "the start is scrolled away");
+/// Scrolls the task panel to its end, drawing between the keys so the metrics follow.
+pub(super) fn task_to_end(a: &mut App, w: u16, h: u16) {
+    for _ in 0..400 {
+        render(a, w, h);
+        a.on_key(Key::PanelPageDown);
+    }
 }
 
 #[test]
-fn scrolling_up_reaches_the_start_and_drops_the_marker() {
-    let a = with_content(script(&long_task()));
-    render(&a, 120, 30);
-    let mut a = a;
+fn a_long_task_opens_at_its_top_and_a_scroll_down_reaches_the_end() {
+    let c = script(&long_task());
+    let words = c.task.split_whitespace().count();
+    assert!(words > 2800, "{words}");
+    let mut a = with_content(c);
+    let (s, _) = render(&a, 120, 30);
+    wants(&s, &["Absatz 0:", "↓ mehr", "Was gibt es aus?", "› ", "Tippen oder nur denken."]);
+    assert!(!s.contains("SCHLUSSWORT") && !s.contains("Absätze davor"), "nothing is scrolled away yet
+{s}");
+    task_to_end(&mut a, 120, 30);
+    let (s, _) = render(&a, 120, 30);
+    wants(&s, &["SCHLUSSWORT am Ende.", "Absätze davor", "Was gibt es aus?", "› ", "Tippen oder nur denken."]);
+    assert!(!s.contains("Absatz 0:") && !s.contains("↓ mehr"), "{s}");
+}
+
+#[test]
+fn scrolling_up_from_the_end_reaches_the_start_and_drops_the_marker() {
+    let mut a = with_content(script(&long_task()));
+    task_to_end(&mut a, 120, 30);
     for _ in 0..400 {
         a.on_key(Key::PanelPageUp);
         render(&a, 120, 30);
     }
     let (s, _) = render(&a, 120, 30);
-    wants(&s, &["4.6 Funktion printf zur Textausgabe", "Absatz 0:", "Was gibt es aus?"]);
+    wants(&s, &["4.6 Funktion printf zur Textausgabe", "Absatz 0:", "Was gibt es aus?", "↓ mehr"]);
     assert!(!s.contains("Absätze davor"), "{s}");
 }
 
@@ -311,6 +326,18 @@ fn a_link_error_names_the_symbol_without_paths() {
 }
 
 #[test]
+fn a_missing_main_is_said_plainly_with_the_raw_text_dim_below() {
+    let mut a = app();
+    let raw = "crt0.o: in function `__main': undefined reference to `WinMain'
+collect2: error: ld returned 1 exit status
+";
+    answer_with(&mut a, Outcome { raw_error: Some(raw.into()), explained: Some("Es fehlt die Funktion main".into()), ..Outcome::default() });
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Es fehlt die Funktion main", "WinMain"]);
+    assert!(!s.contains("ist nicht definiert"), "{s}");
+}
+
+#[test]
 fn cut_output_is_counted_and_control_characters_are_visible() {
     let mut a = app();
     answer_with(&mut a, Outcome { run: Some(Ran { omitted: 1200, ..ran("a\u{1b}[0mb\tc\n") }), ..Outcome::default() });
@@ -320,12 +347,12 @@ fn cut_output_is_counted_and_control_characters_are_visible() {
 }
 
 #[test]
-fn a_program_that_reads_input_says_the_input_was_empty() {
+fn a_program_that_reads_input_warns_that_its_values_are_random() {
     let src = FakeSource::with(&[("04.07a_x", "p.c", "#include <stdio.h>\nint main(void){int n; scanf(\"%d\", &n); printf(\"%d\\n\", n);}\n")]);
     let mut a = app_on(src, MemContent::default());
     answer(&mut a, "0\n", vec![]);
-    let (s, _) = render(&a, 120, 24);
-    wants(&s, &["liest Eingabe – hier leer"]);
+    let (s, _) = render(&a, 200, 24);
+    wants(&s, &["liest Eingabe (scanf) – pp gibt keine Eingabe, die Werte sind zufällig"]);
 }
 
 #[test]
@@ -351,7 +378,7 @@ fn an_empty_main_shows_the_gap_hint_instead_of_a_bare_question() {
     let src = FakeSource::with(&[("04.07a_x", "p.c", "#include <stdio.h>\n\nint main(void)\n{\n    // hier schreiben\n}\n")]);
     let a = app_on(src, MemContent::default());
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["In VS Code schreiben", "Code · nur lesen"]);
+    wants(&s, &["In VS Code schreiben", "Code · in VS Code bearbeiten"]);
     assert!(!s.contains("Was gibt es aus?"), "a gap is written, not predicted");
 }
 

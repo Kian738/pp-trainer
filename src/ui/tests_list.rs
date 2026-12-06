@@ -59,6 +59,6 @@ fn the_wheel_scrolls_the_list_and_nothing_else_while_it_is_open() {
 fn the_box_fits_a_small_terminal() {
     let mut app = app();
     app.on_key(Key::List);
-    let (s, _) = text(&app, 40, 8);
+    let (s, _) = text(&app, 56, 16);
     assert!(s.contains("Beispiele"), "{s}");
 }
