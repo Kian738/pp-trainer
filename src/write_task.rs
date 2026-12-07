@@ -8,6 +8,8 @@ use crate::catalog;
 /// the chapter intros above it contain such words too.
 const ASKS_FOR_CODE: &[&str] = &[
     "geben sie den code",
+    // 05.06i "Geben Sie dann den Code an, mit dem Sie …".
+    "den code an",
     "geben sie in zeile",
     "schreiben sie",
     "ergänzen sie",

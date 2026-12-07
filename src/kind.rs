@@ -148,6 +148,7 @@ mod tests {
             ("05.04g", "a) Versuchen Sie, den C-Code zu übersetzen.", "p.c:5:2: error: use of undeclared identifier 'bool'\n1 error generated.", "", 1, Kind::CompileError),
             ("05.04h", "Nachfolgendes Codebeispiel definiert ein 4 Bit breites Datenwort.", "", "", 1, Kind::Run),
             ("05.04o", "a) Übersetzen Sie den nachfolgenden Code und führen Sie ihn aus.", "Passt nicht", "", 1, Kind::Predict),
+            ("05.06i", "e) Leiten Sie aus den Beispielen Typ und Konstanten-Makro ab. Geben Sie dann den Code an, mit dem Sie eine Variable a deklarieren.", "", "", 1, Kind::Write),
             ("05.07b", "b) Wieviele implizite Typumwandlung finden hier statt? Welche?", "", "Es finden vier statt.", 1, Kind::Answer),
             ("05.07e", "a) Verändern Sie den Code so, dass Sie a und b umwandeln. Warum ist das Ergebnis abgeschnitten?", "c: 0x5679", "Die Berechnung …", 1, Kind::Write),
         ];
