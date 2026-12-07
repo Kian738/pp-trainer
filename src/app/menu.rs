@@ -27,6 +27,9 @@ impl App {
         if self.script.is_some() {
             add('s', "Skript lesen", Key::Script, None);
         }
+        if let Some(num) = self.script.as_ref().and(self.section_refs().into_iter().next()) {
+            add('g', "Abschnitt im Skript", Key::Section, Some(num));
+        }
         if live && self.current_path().is_some() {
             add('e', "Datei in VS Code öffnen", Key::Open, None);
         }

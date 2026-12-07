@@ -73,6 +73,31 @@ impl App {
         self.hover = None;
     }
 
+    /// The sections the task text refers to ("vgl. Abschnitt 5.5"), in order.
+    pub fn section_refs(&self) -> Vec<String> {
+        self.content.as_ref().map(|c| crate::ui::tokens::section_refs(&c.task)).unwrap_or_default()
+    }
+
+    /// Opens the reader at the heading numbered `num`, else at the nearest one above it
+    /// ("5.2.1" → "5.2"), else where `open_reader` would.
+    pub fn open_section(&mut self, num: &str) {
+        self.open_reader(None);
+        let Some((doc, _)) = self.reader_view() else { return };
+        let mut n = num.to_string();
+        let row = loop {
+            if let Some(h) = doc.heads.iter().find(|h| h.num == n) {
+                break Some(h.row);
+            }
+            match n.rfind('.') {
+                Some(k) => n.truncate(k),
+                None => break None,
+            }
+        };
+        if let (Some(row), Some(r)) = (row, &self.reader) {
+            r.top.set(row.min(rd::max_top(doc.rows.len(), r.view.get())));
+        }
+    }
+
     /// The first row of the heading whose number starts the example's section ("4.5 Die …").
     fn section_row(&self, doc: &Doc) -> Option<usize> {
         let section = self.content.as_ref()?.section.split_whitespace().next()?.trim_end_matches('.').to_string();

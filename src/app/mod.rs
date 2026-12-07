@@ -27,6 +27,8 @@ pub enum Hover {
     OutputDivider,
     /// A clickable row of the task text (see `Metrics::actions`): index of the row in the last frame.
     Action(usize),
+    /// A clickable word of the task text (index into `Metrics::tokens`).
+    Token(usize),
     /// The reader's scrollbar.
     Scrollbar,
     /// A number literal in the code (index into `Metrics::numbers`): drag it.

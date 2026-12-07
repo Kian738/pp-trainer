@@ -44,6 +44,11 @@ impl App {
             Key::Pull => return vec![Effect::Pull],
             Key::Import => return self.start_import(),
             Key::Script if self.script.is_some() => self.open_reader(None),
+            Key::Section if self.script.is_some() => {
+                if let Some(num) = self.section_refs().into_iter().next() {
+                    self.open_section(&num);
+                }
+            }
             Key::Tip if self.tip_available() => self.on_tip(),
             Key::Restart if self.restart_offered() => return self.restart(),
             Key::Restart if self.resets_prediction() => {

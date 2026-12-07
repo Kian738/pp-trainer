@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::ui::blocks::Action;
+use crate::ui::tokens::Spot;
 
 impl App {
     /// The pointer moved onto `spot`. Returns true when that changes what is drawn, so the
@@ -68,6 +69,15 @@ impl App {
             }
             Some(Hover::OutputDivider) => {
                 self.dragging_output = true;
+                vec![]
+            }
+            Some(Hover::Token(i)) => {
+                let spot = self.metrics.borrow().tokens.get(i).map(|t| t.1.clone());
+                match spot {
+                    Some(Spot::Copy(text)) => self.copy_command(&text),
+                    Some(Spot::Section(num)) => self.open_section(&num),
+                    None => {}
+                }
                 vec![]
             }
             Some(Hover::Action(i)) => {

@@ -12,6 +12,7 @@ mod panel;
 mod reader;
 mod sections;
 mod solution;
+pub mod tokens;
 mod verdict;
 pub(crate) mod result;
 pub mod start;
@@ -49,6 +50,8 @@ pub struct Hits {
     pub menu_rows: Vec<(Rect, Key)>,
     /// The clickable rows of the task text (see `Metrics::actions`): rectangle and index.
     pub actions: Vec<(Rect, usize)>,
+    /// The clickable words of the task text (see `Metrics::tokens`): rectangle and index.
+    pub tokens: Vec<(Rect, usize)>,
     /// The numbers of the code that can be dragged (see `Metrics::numbers`): rectangle and index.
     pub numbers: Vec<(Rect, usize)>,
     /// The two columns where code and task meet (empty when they are stacked).
@@ -92,6 +95,9 @@ impl Hits {
         }
         if let Some((_, i)) = self.actions.iter().find(|(r, _)| inside(*r, x, y)) {
             return Some(Hover::Action(*i));
+        }
+        if let Some((_, i)) = self.tokens.iter().find(|(r, _)| inside(*r, x, y)) {
+            return Some(Hover::Token(*i));
         }
         if let Some((_, i)) = self.numbers.iter().find(|(r, _)| inside(*r, x, y)) {
             return Some(Hover::Number(*i));
@@ -221,6 +227,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         m.actions.clear();
         m.action_rects.clear();
         m.numbers.clear();
+        m.tokens.clear();
     }
     let (head, regions) = if app.phase == Phase::Done { done_line(app) } else { title_line(app) };
     f.render_widget(Paragraph::new(head), rows[1]);
@@ -243,6 +250,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         hits.code = split.code.unwrap_or_default();
         hits.panel = main[1];
         hits.actions = app.metrics.borrow().action_rects.iter().copied().enumerate().map(|(i, r)| (r, i)).collect();
+        hits.tokens = app.metrics.borrow().tokens.iter().enumerate().map(|(i, (r, _))| (*r, i)).collect();
         hits.numbers = app.metrics.borrow().numbers.iter().enumerate().map(|(i, n)| (n.rect, i)).collect();
         if main[0].y == main[1].y {
             hits.divider = Rect { x: main[0].right().saturating_sub(1), width: 2, ..main[0] };
@@ -266,6 +274,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
         hits.list = list::draw(f, ov, area, hover, &mut hits.rows);
         hits.code = Rect::default();
         hits.numbers.clear();
+        hits.tokens.clear();
         hits.output = Rect::default();
         hits.output_divider = Rect::default();
         hits.panel = Rect::default();

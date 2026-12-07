@@ -5,6 +5,7 @@
 
 use super::{ACCENT, bold, dim, measure, task};
 use super::blocks::Action;
+use super::tokens::Spot;
 use crate::app::{App, Hover, Phase};
 use crate::figures::{Gallery, visible_band};
 use crate::scroll_region::{Drawn, View};
@@ -218,6 +219,31 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
 /// under the pointer reversed; for a command it says what the click does.
 fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'static>], rows: Rect) {
     act_rows(app, visible, rows, |k| t.meta.get(start + k).and_then(|x| x.action.clone()));
+    let mut m = app.metrics.borrow_mut();
+    for (k, line) in visible.iter_mut().enumerate() {
+        if t.meta.get(start + k).is_some_and(|x| x.action.is_some()) {
+            continue;
+        }
+        for w in super::tokens::tokens(line) {
+            let index = m.tokens.len();
+            let flash = match &w.spot {
+                Spot::Copy(text) => app.copy_flash(text),
+                Spot::Section(_) => None,
+            };
+            let link = matches!(w.spot, Spot::Section(_));
+            let style = move |s: Style| match flash {
+                Some(true) => s.fg(Color::Black).bg(Color::Green),
+                Some(false) => s.fg(Color::White).bg(Color::Red),
+                None if app.hover == Some(Hover::Token(index)) => s.add_modifier(Modifier::REVERSED),
+                // A link reads as one before the pointer finds it.
+                None if link => s.add_modifier(Modifier::UNDERLINED),
+                None => s,
+            };
+            *line = super::tokens::restyle(std::mem::take(line), w.col, w.width, style);
+            let rect = Rect { x: rows.x + w.col as u16, y: rows.y + k as u16, width: w.width as u16, height: 1 };
+            m.tokens.push((rect.intersection(rows), w.spot));
+        }
+    }
 }
 
 /// `clickable_rows` for any panel: `action_at(k)` is what row `k` of `visible` does.

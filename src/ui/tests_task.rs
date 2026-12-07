@@ -190,3 +190,28 @@ fn a_text_starting_on_an_earlier_page_never_shows_the_later_page_first() {
     let h = header_row(&s);
     assert!(h.trim_end_matches(['│', ' ']).ends_with("S. 82"), "{h}");
 }
+
+/// Click-to-copy: a number, a hex literal or an inline code word of the prose is copied alone
+/// and turns green in place; hovering reverses only that word.
+#[test]
+fn a_number_in_the_prose_is_copied_by_a_click_and_answers_in_place() {
+    let mut a = app_with(content("Speichern Sie 0x7FFF in der Variablen."), true);
+    let (s, hits) = render(&a, 120, 24);
+    let spots = a.metrics.borrow().tokens.clone();
+    let [(r, crate::ui::tokens::Spot::Copy(word))] = spots.as_slice() else { panic!("{spots:?}\n{s}") };
+    assert_eq!(word, "0x7FFF");
+    assert_eq!(hits.tokens.len(), 1);
+    a.on_hover(hits.spot(r.x + 1, r.y));
+    assert_eq!(a.hover, Some(Hover::Token(0)));
+    let b = buffer(&a, 120, 24);
+    assert!((r.x..r.right()).all(|x| b[(x, r.y)].modifier.contains(Modifier::REVERSED)));
+    assert!(!b[(r.right(), r.y)].modifier.contains(Modifier::REVERSED), "only the word");
+    let (fake, texts) = crate::clipboard::fake::Fake::new(true);
+    a.set_clipboard(Box::new(fake));
+    assert!(a.on_click(hits.spot(r.x + 1, r.y)).is_empty());
+    assert_eq!(*texts.borrow(), vec!["0x7FFF".to_string()]);
+    a.on_hover(None);
+    assert_eq!(buffer(&a, 120, 24)[(r.x, r.y)].bg, ratatui::style::Color::Green);
+    a.expire_toast_for_test();
+    assert_ne!(buffer(&a, 120, 24)[(r.x, r.y)].bg, ratatui::style::Color::Green);
+}

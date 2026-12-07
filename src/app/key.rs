@@ -55,6 +55,8 @@ pub enum Key {
     Tip,
     /// Menu `s`: read the script full screen.
     Script,
+    /// Menu `g`: the script at the section the task refers to ("vgl. Abschnitt 5.5").
+    Section,
     /// Menu `x`: run a write task's file as it is, without a save.
     Run,
     /// Shift+Enter: the previous match in the reader's search (Enter elsewhere).

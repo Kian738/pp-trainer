@@ -462,3 +462,29 @@ fn only_a_view_that_rested_counts_as_read() {
     let line = |b: usize| a.script.as_ref().unwrap().items[b].line;
     assert_eq!(a.state.script_read, Some(line(last)));
 }
+
+/// "vgl. Abschnitt 4.6" in the task is a link: a click, or `g` in the menu, opens the script at
+/// that heading; a deeper number than the script has falls back to its parent heading.
+#[test]
+fn a_section_reference_in_the_task_opens_the_reader_at_that_heading() {
+    let task = "Wie in Abschnitt 4.6 gezeigt, rechnen Sie 7 aus.";
+    let mut a = app_with_content(Content { section: "4.5 x".into(), task: task.into(), ..Content::default() });
+    let (s, hits) = shot(&a, 120, 30);
+    let at = a.metrics.borrow().tokens.iter().position(|t| t.1 == crate::ui::tokens::Spot::Section("4.6".into()));
+    let i = at.unwrap_or_else(|| panic!("no link\n{s}"));
+    let r = hits.tokens.iter().find(|t| t.1 == i).unwrap().0;
+    assert_eq!(r.width as usize, "Abschnitt 4.6".len());
+    a.on_click(hits.spot(r.x + 2, r.y));
+    assert!(here(&a).starts_with("4.6"), "{}", here(&a));
+
+    let mut b = app_with_content(Content { section: "4.5 x".into(), task: task.into(), ..Content::default() });
+    assert!(b.menu_items().iter().any(|m| m.letter == 'g'));
+    b.on_key(Key::Menu);
+    b.on_key(Key::Char('g'));
+    assert!(here(&b).starts_with("4.6"), "{}", here(&b));
+
+    let mut c = app_with_content(Content { section: "4.5 x".into(), ..Content::default() });
+    assert!(!c.menu_items().iter().any(|m| m.letter == 'g'), "no reference, no entry");
+    c.open_section("4.6.9");
+    assert!(here(&c).starts_with("4.6"), "{}", here(&c));
+}

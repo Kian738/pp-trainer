@@ -22,6 +22,8 @@ pub struct Metrics {
     /// The clickable rows of the last frame's task text and where they are (same order).
     pub actions: Vec<crate::ui::blocks::Action>,
     pub action_rects: Vec<ratatui::layout::Rect>,
+    /// The clickable words of the last frame's task text and where they are.
+    pub tokens: Vec<(ratatui::layout::Rect, crate::ui::tokens::Spot)>,
     /// `task_off` that puts the stage the Tipp just revealed at the top of the task area.
     pub tip_off: Option<usize>,
     /// The last frame was too small to draw (only a message): Esc and Strg+L open nothing.
