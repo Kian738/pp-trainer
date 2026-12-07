@@ -1,20 +1,23 @@
 //! Inline figures. Sixel, Kitty or iTerm2 only; without one of them the figure opens in the
 //! viewer. Never halfblocks: tables and diagrams are unreadable at that resolution.
 //!
-//! A figure is scaled and encoded once per size and kept sliced by rows: when only part of it
-//! is on screen, the slices of the visible rows are drawn. Scrolling never re-encodes, so it
-//! stays as fast as text and a figure never vanishes while it moves.
+//! A figure is scaled and encoded once per size, on a worker thread, and kept sliced by rows:
+//! when only part of it is on screen, the slices of the visible rows are drawn. Scrolling never
+//! re-encodes. With sixel each row is its own image, so a terminal that shifts the screen
+//! itself (`scroll_region`) moves the figure without it being sent again.
 
 use crate::term::{DEFAULT_CELL, Env, Graphics, Query, protocol_choice};
-use image::DynamicImage;
+use encoder::{Encoded, Encoder, Job, SizeKey};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use ratatui_image::picker::{Capability, Picker, ProtocolType};
-use ratatui_image::Resize;
-use ratatui_image::sliced::{SignedPosition, SlicedImage, SlicedProtocol};
-use std::collections::HashMap;
+use ratatui_image::sliced::{SignedPosition, SlicedImage};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+mod encoder;
+mod rows;
 
 /// How long the terminal gets to answer the capability query. Windows Terminal answers in
 /// about 5 ms; a terminal that stays silent costs this much once at start.
@@ -24,27 +27,21 @@ const QUERY_TIMEOUT_MS: i32 = 150;
 /// refilled, so memory stays bounded.
 const SLICED_CACHE: usize = 16;
 
-struct Loaded {
-    px: (u32, u32),
-    img: DynamicImage,
-}
-
-/// A figure at one size: `cols` by `total` cells.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct SizeKey {
-    path: PathBuf,
-    cols: u16,
-    total: u16,
-}
-
 /// The figures of the example on screen, loaded once and kept.
 pub struct Gallery {
     picker: Option<Picker>,
     cell: (u16, u16),
     /// The terminal's background colour when it told us; figures are drawn onto it.
     bg: Option<[u8; 3]>,
-    cache: HashMap<PathBuf, Option<Loaded>>,
-    sliced: HashMap<SizeKey, Option<SlicedProtocol>>,
+    /// Sixel drawn as one image per cell row.
+    rows: bool,
+    /// Pixel sizes, from the file headers.
+    px: HashMap<PathBuf, Option<(u32, u32)>>,
+    ready: HashMap<SizeKey, Option<Encoded>>,
+    /// Sent to the worker, not back yet.
+    pending: HashSet<SizeKey>,
+    /// Started at the first figure.
+    worker: Option<Encoder>,
     /// How often a figure was scaled and encoded (scrolling must not add to it).
     encodes: usize,
 }
@@ -94,7 +91,21 @@ pub fn visible_band(fig_top: usize, fig_rows: usize, start: usize, end: usize) -
 impl Gallery {
     /// No inline figures: F2 opens the viewer.
     pub fn off() -> Self {
-        Gallery { picker: None, cell: DEFAULT_CELL, bg: None, cache: HashMap::new(), sliced: HashMap::new(), encodes: 0 }
+        Gallery::new(None, DEFAULT_CELL, None, false)
+    }
+
+    fn new(picker: Option<Picker>, cell: (u16, u16), bg: Option<[u8; 3]>, rows: bool) -> Self {
+        Gallery {
+            picker,
+            cell,
+            bg,
+            rows,
+            px: HashMap::new(),
+            ready: HashMap::new(),
+            pending: HashSet::new(),
+            worker: None,
+            encodes: 0,
+        }
     }
 
     /// Asks the terminal (once, after raw mode is on and before the first key is read) and
@@ -119,7 +130,14 @@ impl Gallery {
         // sizes the pixels it sends for. (Halfblocks and the fallback use the default cell.)
         let f = p.font_size();
         let cell = if f.width > 0 && f.height > 0 { (f.width, f.height) } else { DEFAULT_CELL };
-        Gallery { picker: Some(p), cell, bg, cache: HashMap::new(), sliced: HashMap::new(), encodes: 0 }
+        // Inside tmux a sixel row would be wrapped and passed through: keep ratatui-image's own.
+        let rows = choice == Graphics::Sixel && std::env::var_os("TMUX").is_none();
+        Gallery::new(Some(p), cell, bg, rows)
+    }
+
+    /// Figures are sixel rows, which a terminal that shifts the screen moves for free.
+    pub fn sixel_rows(&self) -> bool {
+        self.rows && self.picker.is_some()
     }
 
     /// Pixels of one cell, as the figures are sized for.
@@ -131,56 +149,71 @@ impl Gallery {
         self.picker.is_some()
     }
 
-    fn load(&mut self, path: &Path) -> Option<&Loaded> {
-        self.picker.as_ref()?;
-        let bg = self.bg;
-        self.cache
-            .entry(path.to_path_buf())
-            .or_insert_with(|| {
-                let mut img = image::ImageReader::open(path).ok()?.decode().ok()?;
-                if let Some(bg) = bg {
-                    let mut rgba = img.to_rgba8();
-                    crate::recolor::onto_background(&mut rgba, bg);
-                    img = DynamicImage::ImageRgba8(rgba);
-                }
-                let px = (img.width(), img.height());
-                Some(Loaded { px, img })
-            })
-            .as_ref()
-    }
-
     /// Cells the figure takes within `max`; `None` when it cannot be read or drawn.
     pub fn size(&mut self, path: &Path, max: (u16, u16)) -> Option<(u16, u16)> {
-        let cell = self.cell;
-        self.load(path).map(|l| fit_cells(l.px, cell, max))
+        self.picker.as_ref()?;
+        let px = (*self.px.entry(path.to_path_buf()).or_insert_with(|| image_px(path)))?;
+        Some(fit_cells(px, self.cell, max))
     }
 
     /// Draws rows `first..first + area.height` of the figure, fitted to `total` rows, into
     /// `area` (whose width is the figure's width in columns). The figure is encoded once per
-    /// size; any band of it is cut from that.
+    /// size, in the background; until then its rows stay blank.
     pub fn draw_band(&mut self, f: &mut Frame, path: &Path, area: Rect, first: u16, total: u16) {
         let key = SizeKey { path: path.to_path_buf(), cols: area.width, total };
-        if !self.sliced.contains_key(&key) {
-            let proto = self.encode(path, area.width, total);
-            if self.sliced.len() >= SLICED_CACHE {
-                self.sliced.clear();
+        match self.ready.get(&key) {
+            Some(Some(Encoded::Rows(r))) => rows::render(r, area, first, f.buffer_mut()),
+            Some(Some(Encoded::Sliced(p))) => {
+                let top = -i16::try_from(first).unwrap_or(i16::MAX);
+                f.render_widget(SlicedImage::new(p, SignedPosition { x: 0, y: top }), area);
             }
-            self.sliced.insert(key.clone(), proto);
-        }
-        if let Some(Some(p)) = self.sliced.get(&key) {
-            let top = -i16::try_from(first).unwrap_or(i16::MAX);
-            f.render_widget(SlicedImage::new(p, SignedPosition { x: 0, y: top }), area);
+            Some(None) => {}
+            None => self.request(key),
         }
     }
 
-    /// The figure scaled to `cols` by `rows` cells (smooth filter, shape kept) and encoded.
-    fn encode(&mut self, path: &Path, cols: u16, rows: u16) -> Option<SlicedProtocol> {
-        self.load(path)?;
-        let picker = self.picker.as_ref()?;
-        let img = self.cache.get(path)?.as_ref()?.img.clone();
+    fn request(&mut self, key: SizeKey) {
+        let Some(picker) = self.picker.clone() else { return };
+        if self.pending.contains(&key) {
+            return;
+        }
         self.encodes += 1;
-        let resize = Resize::Fit(Some(image::imageops::FilterType::CatmullRom));
-        SlicedProtocol::new_with_resize(picker, img, ratatui::layout::Size::new(cols, rows), resize).ok()
+        let job = Job { key: key.clone(), picker, cell: self.cell, bg: self.bg, rows: self.rows };
+        self.worker.get_or_insert_with(Encoder::spawn).send(job);
+        self.pending.insert(key);
+    }
+
+    /// Takes what the worker finished; true when a figure became ready (draw again).
+    pub fn poll(&mut self) -> bool {
+        let Some(w) = &self.worker else { return false };
+        let done: Vec<_> = w.ready().collect();
+        let any = !done.is_empty();
+        for (key, out) in done {
+            self.keep(key, out);
+        }
+        any
+    }
+
+    fn keep(&mut self, key: SizeKey, out: Option<Encoded>) {
+        self.pending.remove(&key);
+        if self.ready.len() >= SLICED_CACHE {
+            self.ready.clear();
+        }
+        self.ready.insert(key, out);
+    }
+
+    /// A figure is being encoded: the loop looks again soon.
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Waits until every figure sent is ready (tests).
+    #[cfg(test)]
+    fn settle(&mut self) {
+        while self.busy() {
+            let Some((key, out)) = self.worker.as_ref().and_then(Encoder::wait) else { break };
+            self.keep(key, out);
+        }
     }
 }
 
@@ -220,15 +253,38 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("f.png");
         image::RgbaImage::from_pixel(80, 160, image::Rgba([0, 0, 0, 255])).save(&path).unwrap();
-        let mut g = Gallery { picker: Some(Picker::halfblocks()), cell: (10, 20), bg: None, cache: HashMap::new(), sliced: HashMap::new(), encodes: 0 };
+        let mut g = Gallery::new(Some(Picker::halfblocks()), (10, 20), None, false);
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(20, 10)).unwrap();
         for first in 0..8u16 {
             term.draw(|f| g.draw_band(f, &path, Rect::new(0, 0, 8, 8 - first), first, 8)).unwrap();
+            g.settle();
         }
         assert_eq!(g.encodes, 1);
         // Another size is another encode.
         term.draw(|f| g.draw_band(f, &path, Rect::new(0, 0, 4, 4), 0, 4)).unwrap();
         assert_eq!(g.encodes, 2);
+    }
+
+    /// The screen never waits for an image: the first frame draws without it, the worker
+    /// reports it ready, the next frame has it.
+    #[test]
+    fn a_figure_arrives_after_the_frame_that_asked_for_it() {
+        let dir = std::env::temp_dir().join(format!("pp-fig-bg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("f.png");
+        image::RgbaImage::from_pixel(40, 60, image::Rgba([200, 0, 0, 255])).save(&path).unwrap();
+        let mut g = Gallery::new(Some(Picker::halfblocks()), (10, 20), None, true);
+        assert_eq!(g.size(&path, (20, 20)), Some((4, 3)));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(20, 10)).unwrap();
+        term.draw(|f| g.draw_band(f, &path, Rect::new(0, 0, 4, 3), 0, 3)).unwrap();
+        assert!(g.busy());
+        assert_eq!(term.backend().buffer()[(0, 0)].symbol(), " ");
+        while !g.poll() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!g.busy());
+        term.draw(|f| g.draw_band(f, &path, Rect::new(0, 0, 4, 3), 0, 3)).unwrap();
+        assert!(term.backend().buffer()[(0, 0)].symbol().contains("\x1bP"));
     }
 
     #[test]

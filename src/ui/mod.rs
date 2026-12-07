@@ -61,6 +61,8 @@ pub struct Hits {
     pub scroll: Rect,
     /// The reader is on screen: the wheel scrolls it wherever the pointer is.
     pub reading: bool,
+    /// What scrolled and where the cursor is, for the painter.
+    pub drawn: crate::scroll_region::Drawn,
 }
 
 fn inside(r: Rect, x: u16, y: u16) -> bool {
@@ -235,7 +237,7 @@ pub fn draw_with(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
             hits.output_divider = Rect { height: 1, ..out };
             hits.auto_output = split.auto;
         }
-        panel::draw(f, app, gallery, main[1]);
+        hits.drawn = panel::draw(f, app, gallery, main[1]);
         hits.code = split.code.unwrap_or_default();
         hits.panel = main[1];
         hits.actions = app.metrics.borrow().action_rects.iter().copied().enumerate().map(|(i, r)| (r, i)).collect();

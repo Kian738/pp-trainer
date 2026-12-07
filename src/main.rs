@@ -242,7 +242,13 @@ fn event_loop(
     let mut effects = app.take_effects();
     let mut dirty = true;
     let mut pointer: Option<(u16, u16)> = None;
+    // Sixel figures move with the text when the terminal shifts the screen itself; margins
+    // left and right only where they are known to work (Windows Terminal, not inside tmux).
+    let columns = std::env::var_os("WT_SESSION").is_some() && std::env::var_os("TMUX").is_none();
+    let mut painter = pp::scroll_region::Painter::new(gallery.sixel_rows(), columns);
     loop {
+        // A figure finished encoding in the background: show it.
+        dirty |= gallery.poll();
         app.today = chrono::Local::now().date_naive();
         app.code_probe = editor::has_code();
         if !tip_offered && let Some(found) = editor::has_code() {
@@ -259,7 +265,10 @@ fn event_loop(
             // One frame is one update: the terminal shows it whole (DEC 2026), so a figure that
             // moves is never seen erased and not yet redrawn. Terminals without it ignore this.
             let _ = execute!(std::io::stdout(), BeginSynchronizedUpdate);
-            let drawn = term.draw(|f| hits = ui::draw_with(f, app, gallery)).map(|_| ());
+            let drawn = painter.draw(term, |f| {
+                hits = ui::draw_with(f, app, gallery);
+                hits.drawn
+            });
             let _ = execute!(std::io::stdout(), EndSynchronizedUpdate);
             drawn.map_err(err)?;
             dirty = false;
@@ -269,7 +278,9 @@ fn event_loop(
             }
         }
 
-        if event::poll(Duration::from_millis(100)).map_err(err)? {
+        // While a figure is encoding the loop looks for it sooner.
+        let wait = if gallery.busy() { 15 } else { 100 };
+        if event::poll(Duration::from_millis(wait)).map_err(err)? {
             // Drain what is queued so fast typing does not cost a frame per key.
             loop {
                 match event::read().map_err(err)? {

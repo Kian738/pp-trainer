@@ -7,6 +7,7 @@ use super::{ACCENT, bold, dim, measure, task};
 use super::blocks::Action;
 use crate::app::{App, Hover, Phase};
 use crate::figures::{Gallery, visible_band};
+use crate::scroll_region::{Drawn, View};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -39,18 +40,18 @@ pub(super) fn block() -> Block<'static> {
     Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(dim()).padding(Padding::horizontal(1))
 }
 
-pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) {
+pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) -> Drawn {
     let inner = block().inner(area);
     f.render_widget(block(), area);
     if inner.width == 0 || inner.height == 0 {
-        return;
+        return Drawn::default();
     }
-    show_task(f, app, gallery, inner);
+    show_task(f, app, gallery, inner)
 }
 
 /// The fixed block at the bottom never moves; the task fills what is above it. A prediction
 /// has the field there; a write task has its one hint line.
-fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
+fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) -> Drawn {
     // The text is at most `MEASURE` columns wide and centred in the panel.
     let inner = measure::text_area(panel);
     let width = inner.width as usize;
@@ -97,23 +98,22 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) {
     let bottom = Rect { y: inner.bottom() - fixed_h, height: fixed_h, ..inner };
     let top = Rect { height: inner.height - fixed_h, ..inner };
     f.render_widget(Paragraph::new(fixed), bottom);
-    if top.height > 0 {
-        scrolled_task(f, app, gallery, top, inner.height as usize);
+    let view = (top.height > 0).then(|| scrolled_task(f, app, gallery, top, inner.height as usize)).flatten();
+    let cursor = cursor
+        .filter(|&(row, _)| app.phase == Phase::Predict && !app.menu && (row as u16) < fixed_h)
+        .map(|(row, x)| Position { x: inner.x + 2 + x as u16, y: bottom.y + row as u16 });
+    if let Some(at) = cursor {
+        f.set_cursor_position(at);
     }
-    if let Some((row, x)) = cursor
-        && app.phase == Phase::Predict
-        && !app.menu
-        && (row as u16) < fixed_h
-    {
-        f.set_cursor_position(Position { x: inner.x + 2 + x as u16, y: bottom.y + row as u16 });
-    }
+    Drawn { view, cursor }
 }
 
 /// The task area. `task_off` counts lines hidden below; `None` is the top of the text. A dim
 /// `↑ N Absätze davor` takes the top row while something is hidden above, a dim `↓ mehr` the
 /// last row while something is hidden below.
 /// `panel_h` is the height of the whole panel, which the figures are fitted to.
-fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, panel_h: usize) {
+/// Returns the scrolled lines' place on screen.
+fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, panel_h: usize) -> Option<View> {
     let t = task::build(app, area.width as usize, panel_h);
     // The sticky header takes the first row; the text scrolls beneath it.
     let head_h = u16::from(t.header && area.height > 1);
@@ -190,6 +190,9 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
         let r = Rect { x: area.x + s.indent, y: body_y + at as u16, width: s.cols, height: rows };
         gallery.draw_band(f, &s.path, r, first, s.rows);
     }
+    // The same built task keeps its lines where they were: one scrolled line is a shift.
+    let key = std::rc::Rc::as_ptr(&t) as usize as u64;
+    Some(View { rect: Rect { y: body_y, height: (end - start) as u16, ..area }, top: start, key })
 }
 
 /// Records the rows of `t[start..]` that a click acts on (for the hit list) and draws the one

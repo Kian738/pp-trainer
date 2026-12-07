@@ -80,6 +80,10 @@ pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery) -> Hits {
             gallery.draw_band(f, &script.dir.join(&fig.file), rect, first, rows);
         }
     }
+    // Every row of the body is the document's: a scrolled line is a shift of the whole width.
+    let body = Rect { x: area.x, y: area.y + 1, width: area.width, height: (view.min(total.saturating_sub(top))) as u16 };
+    let key = std::rc::Rc::as_ptr(&doc) as usize as u64;
+    hits.drawn.view = Some(crate::scroll_region::View { rect: body, top, key });
 
     scrollbar(f, app, Rect { x: area.right().saturating_sub(1), y: area.y + 1, width: 1, height: view as u16 }, (top, total, view), seen_row, &mut hits);
     footer(f, app, Rect { y: area.bottom().saturating_sub(1), height: 1, ..area }, rd::percent(top, max), &matches, cur, &mut hits);
