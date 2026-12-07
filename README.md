@@ -138,6 +138,13 @@ their direct subfolders) and writes the content folder (`PP_CONTENT`, else
 `%USERPROFILE%\.pp-trainer\content`) in about two minutes; the header says when it is done,
 and the task texts appear without a restart. Nothing is changed when a task is not found.
 
+On another machine (a server, a second laptop, Linux ARM without `pp-import`): zip the
+content folder (Explorer "In ZIP-Datei komprimieren", `Compress-Archive`, `zip -r`; with or
+without the `content` folder inside) and put `content.zip` next to `pp` or into the folder pp
+starts in. At start pp unpacks it into the content folder and says so in the footer; the same
+zip is taken once, a newer one replaces the files it holds. Only content files (`.json`, `.md`,
+images) are taken, by file name, so a zip cannot write anywhere else.
+
 Maintainers: `pp-import` is `tools/pp_import.py` (the same `extract.py` and `solutions.py`),
 frozen with `tools/pp-import.spec` (pinned in `tools/pp-import.requirements.txt`; only
 PyMuPDF 2.2 with its layout model gives the exact output). It fills `tools/skeleton.json`,

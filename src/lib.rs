@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod build;
+pub mod bundle;
 pub mod catalog;
 pub mod clipboard;
 pub mod code_diff;

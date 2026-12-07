@@ -430,6 +430,17 @@ fn hints_show_in_the_footer() {
 }
 
 #[test]
+fn a_start_note_takes_the_footer_and_leaves_again() {
+    let mut a = app();
+    a.notify("✓ 87 Aufgabentexte aus content.zip übernommen".into(), 6);
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["87 Aufgabentexte aus content.zip übernommen", "Esc Menü"]);
+    a.expire_toast_for_test();
+    let (s, _) = render(&a, 120, 24);
+    assert!(!s.contains("content.zip"), "{s}");
+}
+
+#[test]
 fn an_empty_main_shows_the_gap_hint_instead_of_a_bare_question() {
     let src = FakeSource::with(&[("04.07a_x", "p.c", "#include <stdio.h>\n\nint main(void)\n{\n    // hier schreiben\n}\n")]);
     let a = app_on(src, MemContent::default());

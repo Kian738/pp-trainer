@@ -380,6 +380,14 @@ impl App {
         self.copied = Some(cmd.to_string());
     }
 
+    /// A note in the footer that stays for `secs` (at least the toast's two seconds): the
+    /// content.zip taken at start. The start time is set ahead; `elapsed` saturates at zero.
+    pub fn notify(&mut self, text: String, secs: u64) {
+        let ahead = Duration::from_secs(secs).saturating_sub(TOAST);
+        self.toast = Some((text, Instant::now() + ahead));
+        self.copied = None;
+    }
+
     /// For the row of `cmd`, right after it was clicked: whether the copy worked.
     pub fn copy_flash(&self, cmd: &str) -> Option<bool> {
         let t = self.toast()?;

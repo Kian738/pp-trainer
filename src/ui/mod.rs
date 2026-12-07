@@ -450,6 +450,11 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     let overlay = app.list.is_some() || app.menu;
     match app.phase {
         _ if overlay => {}
+        _ if app.toast().is_some() => {
+            let t = app.toast().unwrap_or_default().to_string();
+            let color = if t.starts_with('✗') { Color::Red } else { Color::Green };
+            put(f, vec![Span::styled(t, Style::default().fg(color))], None, hits);
+        }
         Phase::Predict if app.enter_edits() => {
             put(f, enter("im Editor öffnen".into()), Some(Key::Enter), hits);
             put(f, vec![Span::styled("→", key), Span::raw(" überspringen")], Some(Key::Right), hits);
