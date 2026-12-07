@@ -38,7 +38,8 @@ examples in course order, then the open ones; then "Alles durch".
 | Enter | compile and run; on the result: *weiter* |
 | → | *weiter* (on the result); in a write task, run the file as it is without a save |
 | ← | *nochmal* (on a predict result): same example, new prediction |
-| Enter on a write task | open the editor at the line to write (*Schreiben*); saving runs it and checks against the `// soll:` output; the result stays until *weiter* |
+| Enter on a write task | open the editor at the line to write (*Schreiben*); saving runs it and checks against the `// soll:` output, else against what the official solution prints; the result shows your code next to the *Musterlösung*; it stays until *weiter* |
+| Enter / ← on a question | after your attempt the official answer is shown: Enter *hatte ich*, ← *nicht ganz* |
 | Tab / Umschalt+Tab | next / previous file in the folder |
 | Bild↑ / Bild↓ | previous / next example |
 | ↑ ↓ / wheel | scroll the task (wheel: the pane under the pointer) |
@@ -124,7 +125,7 @@ has `s` Skript lesen: the whole script, full screen, at the example's section.
 The task text, the script's own output and its explanation come from the course material, so
 they are kept out of git (`/content` is in `.gitignore`). One file per example,
 `<example folder>.json` (fields: `label`, `section`, `page`, `task`, `expected`, `explain`,
-`figures`; every field is optional), plus the figure PNGs next to it. pp looks in
+`figures`, `solution`, `answer`; every field is optional, see `docs/content-format.md`), plus the figure PNGs next to it. pp looks in
 `%USERPROFILE%\.pp-trainer\content` first, then in `content/` of the repo. An example without
 content shows a note that the task is in the PP script on Moodle. The content is not part of
 this repository. The menu's `b` opens the example's figure in the default image viewer.

@@ -206,7 +206,7 @@ fn build_fresh(app: &App, width: usize, panel_h: usize) -> Task {
         t.meta.resize(t.lines.len(), Meta { page: c.page, ..Meta::default() });
         let rows = match &stage {
             Stage::Output(text) => text.lines().flat_map(|l| wrap::wrap_line(Line::from(l.to_string()), tw)).map(|line| (line, None)).collect::<Vec<_>>(),
-            Stage::Script(text) => {
+            Stage::Script(text) | Stage::Answer(text) => {
                 let doc = blocks::render_figs(&markup::parse(text), tw, Mode::Task, &markup::label_of, 0, Some(&mut tip_sizer));
                 place_figs(&mut t, &doc.figs, dir.as_deref(), GUTTER.len() as u16);
                 doc.rows.into_iter().map(|r| (r.line, r.action)).collect()

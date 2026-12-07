@@ -25,6 +25,7 @@ impl App {
             self.on_variant_outcome(outcome);
             return;
         }
+        let Some(outcome) = self.take_solution_outcome(job, outcome) else { return };
         let Some(at) = self.pending.iter().position(|p| p.job.id == job.id) else { return };
         let done = self.pending[at].clone();
         self.pending.retain(|p| !(p.job.file == job.file && p.job.id <= job.id));
@@ -64,6 +65,9 @@ impl App {
 
     /// How the result ends the example: done unless his typed prediction was off.
     pub fn suggested(&self) -> Mark {
+        if let Some(own) = self.own_grade() {
+            return own;
+        }
         if self.is_write() {
             return self.write_suggested();
         }

@@ -5,6 +5,7 @@ pub mod app;
 pub mod build;
 pub mod catalog;
 pub mod clipboard;
+pub mod code_diff;
 pub mod cli;
 pub mod compare;
 pub mod content;

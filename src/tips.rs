@@ -9,6 +9,8 @@ pub enum Stage {
     Output(String),
     /// The script's explanation (markup, as in `Content.explain`).
     Script(String),
+    /// The official answer (markup, as in `Content.answer`). Only after his own attempt.
+    Answer(String),
 }
 
 impl Stage {
@@ -17,6 +19,7 @@ impl Stage {
         match self {
             Stage::Output(_) => "So soll die Ausgabe aussehen:",
             Stage::Script(_) => "Aus dem Skript:",
+            Stage::Answer(_) => "Lösung:",
         }
     }
 }

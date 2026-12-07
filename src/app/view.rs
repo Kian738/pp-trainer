@@ -61,7 +61,7 @@ impl App {
         };
         let mut out = figs(&c.task);
         for stage in self.tips_revealed() {
-            if let crate::tips::Stage::Script(text) = stage {
+            if let crate::tips::Stage::Script(text) | crate::tips::Stage::Answer(text) = stage {
                 out.extend(figs(&text));
             }
         }

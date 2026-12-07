@@ -105,6 +105,8 @@ pub enum Effect {
     Prebuild(Job),
     /// Run the example with `code` instead of its file, in a copy of its folder (a "what if").
     RunVariant { job: Job, code: String },
+    /// Run the official solution `code` for the example, in a copy of its folder.
+    RunSolution { job: Job, code: String },
     /// Open a source file in the editor at a line (1-based).
     Edit { path: PathBuf, line: usize },
     /// Open a figure in the system's viewer.
@@ -211,6 +213,8 @@ pub struct App {
     pub content: Option<Content>,
     /// Runs waiting for their result.
     pending: Vec<Pending>,
+    /// The official solution's run and his grade of a written answer, for this visit.
+    sol: solution::Solution,
     next_id: u64,
     /// "weiter" pressed while the run was still going; applied when its result arrives.
     queued: bool,
@@ -307,6 +311,7 @@ impl App {
             hint: None,
             error: None,
             pending_new: Vec::new(),
+            sol: solution::Solution::default(),
             content_error: None,
             graphics: false,
             cell: crate::term::DEFAULT_CELL,
@@ -371,8 +376,13 @@ impl App {
         write_task::is_write_task(&self.code, self.content.as_ref().map_or("", |c| c.task.as_str()))
     }
 
-    /// What the output of the current file must be, if the material says so.
+    /// What the output of the current file must be: what the material says, else what the
+    /// official solution printed.
     pub fn reference(&self) -> Option<String> {
+        self.material_reference().or_else(|| self.solution_output().map(str::to_string))
+    }
+
+    fn material_reference(&self) -> Option<String> {
         let file = self.file_name()?;
         let expected = self.content.as_ref().and_then(|c| c.expected.get(file)).map(String::as_str);
         write_task::reference(&self.code, expected)
@@ -402,6 +412,7 @@ impl App {
         self.queued = false;
         self.tips_shown = 0;
         self.explained = false;
+        self.sol = solution::Solution::default();
         self.error = None;
         self.reset_scroll();
         let name = self.examples[self.idx].name.clone();
@@ -460,6 +471,7 @@ impl App {
     /// `code` command is known to work. Waits (keeps the visit) while the probe runs.
     pub fn take_effects(&mut self) -> Vec<Effect> {
         let mut fx = self.take_prebuilds();
+        fx.extend(self.solution_run());
         if self.auto_edit && self.code_probe.is_some() {
             self.auto_edit = false;
             if self.code_probe == Some(true)
@@ -556,6 +568,7 @@ mod read_mark;
 mod reader;
 mod restart;
 mod run;
+mod solution;
 mod tip;
 mod view;
 
@@ -577,3 +590,5 @@ pub(crate) mod tests_reader;
 mod tests_reader_keys;
 #[cfg(test)]
 mod tests_read_mark;
+#[cfg(test)]
+mod tests_solution;

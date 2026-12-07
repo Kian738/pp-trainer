@@ -26,6 +26,12 @@ impl App {
         {
             v.push(Stage::Script(c.explain.clone()));
         }
+        // The official answer comes after his own attempt, below the script's explanation.
+        if self.phase == Phase::Result
+            && let Some(c) = self.content.as_ref().filter(|c| !c.answer.trim().is_empty())
+        {
+            v.push(Stage::Answer(c.answer.trim_end().to_string()));
+        }
         v
     }
 
@@ -59,9 +65,13 @@ impl App {
             return;
         }
         let stages = self.tips_revealed();
-        if matches!(stages.last(), Some(Stage::Script(_))) {
+        // The first of what the result revealed (the explanation, else the answer); an
+        // explanation he already opened as a Tipp is shown again when nothing new came.
+        let fresh = (self.tips_shown..stages.len()).find(|&i| matches!(stages[i], Stage::Script(_) | Stage::Answer(_)));
+        let again = matches!(stages.last(), Some(Stage::Script(_))).then(|| stages.len() - 1);
+        if let Some(at) = fresh.or(again) {
             self.explained = true;
-            self.tip_jump = Some(stages.len() - 1);
+            self.tip_jump = Some(at);
             self.metrics.borrow_mut().tip_off = None;
         }
     }

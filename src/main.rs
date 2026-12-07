@@ -373,6 +373,19 @@ fn event_loop(
                         let _ = pool.done_tx.send((job, Outcome { problem, ..Outcome::default() }));
                     }
                 },
+                Effect::RunSolution { job, code } => match pp::variant::prepare(&job, &code, &pp::variant::root().join("solution")) {
+                    Ok(copy) => {
+                        pool.pending.fetch_add(1, Ordering::SeqCst);
+                        if pool.run.send(copy).is_err() {
+                            pool.pending.fetch_sub(1, Ordering::SeqCst);
+                        }
+                    }
+                    // Without the solution's run there is no reference, as before.
+                    Err(e) => {
+                        let problem = Some(format!("Kopie nicht möglich: {e}"));
+                        let _ = pool.done_tx.send((job, Outcome { problem, ..Outcome::default() }));
+                    }
+                },
                 Effect::Prebuild(job) => {
                     let _ = pool.prebuild.send(job);
                 }

@@ -42,6 +42,11 @@ pub struct Content {
     pub before: Option<Before>,
     /// 0-based line in `script.md` where `task` starts.
     pub line: Option<usize>,
+    /// The official solution's complete program for the example's file (from the "Lösung"
+    /// edition of the script), when it differs from the given code.
+    pub solution: Option<String>,
+    /// What the "Lösung" edition adds to the task: written answers, filled boxes (markup).
+    pub answer: String,
 }
 
 /// The file with the whole script, next to the example files.

@@ -11,6 +11,7 @@ import glob
 import json
 import os
 import re
+import unicodedata
 import shutil
 import statistics
 import sys
@@ -37,13 +38,26 @@ def log(*a):
 
 
 # ----------------------------------------------------------------------------- loading
-def load_pdfs(pdfdir):
-    """printed page -> (doc, index); later PDF wins."""
+def first_page(name):
+    """The printed number of a script PDF's first page: from its Moodle id, else from "S. 69 - 111"."""
+    m = re.search(r"mdl_ct_(\d+)_", name)
+    if m and m.group(1) in PDF_FIRST_PAGE:
+        return PDF_FIRST_PAGE[m.group(1)]
+    m = re.search(r"S\.\s*(\d+)\s*-\s*\d+", name)
+    return int(m.group(1)) if m else None
+
+
+def load_pdfs(pdfdir, kind="Angabe"):
+    """printed page -> (doc, index); later PDF wins. Only the PDFs whose name has `kind`
+    ("Angabe" or "Lösung"): the lecture versions of the script differ in layout."""
     pages = {}
     order = []
     for f in sorted(glob.glob(os.path.join(pdfdir, "*.pdf"))):
-        m = re.search(r"mdl_ct_(\d+)_", os.path.basename(f))
-        order.append((PDF_FIRST_PAGE[m.group(1)], f))
+        name = unicodedata.normalize("NFC", os.path.basename(f))
+        first = first_page(name)
+        if first is None or kind not in name:
+            continue
+        order.append((first, f))
     order.sort()
     problems = []
     for first, f in order:
@@ -821,6 +835,7 @@ def main():
     ap.add_argument("--debug-page", type=int)
     ap.add_argument("--show-missing", action="store_true")
     ap.add_argument("--no-write", action="store_true")
+    ap.add_argument("--kind", default="Angabe", help='"Angabe" or "Lösung": which PDFs of --pdfs to read')
     a = ap.parse_args()
     content = os.path.abspath(a.content)
     report = {"margin_other": [], "stray_fig": {}, "dropped_figs": [], "render": [], "crosspage": [], "label_dup": [],
@@ -845,7 +860,7 @@ def main():
     if a.backup and not os.path.exists(a.backup):
         shutil.copytree(content, a.backup)
 
-    pdfpages, problems = load_pdfs(a.pdfs)
+    pdfpages, problems = load_pdfs(a.pdfs, a.kind)
     log("page-number mismatches:", problems)
     nums = sorted(pdfpages)
     pages = []

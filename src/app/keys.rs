@@ -148,6 +148,9 @@ impl App {
         match self.phase {
             Phase::Done => {}
             Phase::Result => match key {
+                // A written answer: he says whether he had it, and that moves on.
+                Key::Enter if self.self_grades() => self.grade(crate::schedule::Mark::Done),
+                Key::Left if self.self_grades() => self.grade(crate::schedule::Mark::Open),
                 // A build that did not compile: Enter goes to the error; → still moves on.
                 Key::Enter => match self.first_error_line() {
                     Some(line) => return self.edit_at(line),

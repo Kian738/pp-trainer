@@ -151,7 +151,11 @@ fn body(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, app: &A
         lines.push(Line::from(Span::styled("Ausgabe wie im Skript", dim())));
     }
     if app.is_write() {
-        write_verdict(lines, app.reference().as_deref(), &run.stdout, diff.as_ref());
+        if app.solution_pending() && app.reference().is_none() {
+            lines.push(Line::from(Span::styled("Musterlösung läuft …", dim())));
+        }
+        write_verdict(lines, app.reference().as_deref(), &run.stdout, diff.as_ref(), app.reference_is_solution());
+        super::solution::section(lines, app);
     }
     if let Some(c) = &r.comparison {
         let verdict = match c.verdict() {
@@ -167,14 +171,19 @@ fn body(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, app: &A
 
 /// A write task against its reference: `✓ stimmt` in green, or the reference with the first
 /// difference marked from its first character on. Without a reference nothing is added: he
-/// grades the output himself.
-fn write_verdict(lines: &mut Vec<Line<'static>>, reference: Option<&str>, stdout: &str, diff: Option<&Diff>) {
+/// grades the output himself. `from_solution`: the reference is what the official solution
+/// printed, and the words say so.
+fn write_verdict(lines: &mut Vec<Line<'static>>, reference: Option<&str>, stdout: &str, diff: Option<&Diff>, from_solution: bool) {
     match write_task::check(reference, stdout) {
         Check::NoReference => {}
-        Check::Match => section(lines, "Vergleich", Some(Span::styled("✓ stimmt", green_bold()))),
+        Check::Match => {
+            let word = if from_solution { "✓ wie die Musterlösung" } else { "✓ stimmt" };
+            section(lines, "Vergleich", Some(Span::styled(word, green_bold())));
+        }
         Check::Differs { line, want } => {
             let right = diff.map_or_else(|| format!("Zeile {line} anders"), Diff::text);
-            section(lines, "Erwartet", Some(Span::styled(right, red())));
+            let title = if from_solution { "Musterlösung gibt aus" } else { "Erwartet" };
+            section(lines, title, Some(Span::styled(right, red())));
             if diff.is_some_and(|d| d.whitespace_only) {
                 lines.push(Line::from(Span::styled("nur Leerzeichen anders", dim())));
             }

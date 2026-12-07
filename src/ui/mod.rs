@@ -10,6 +10,7 @@ mod output;
 mod panel;
 mod reader;
 mod sections;
+mod solution;
 pub(crate) mod result;
 pub mod start;
 pub mod task;
@@ -426,6 +427,11 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         }
         Phase::Predict => put(f, enter("ausführen".into()), Some(Key::Enter), hits),
         Phase::Running => put(f, vec![Span::styled("läuft …", dim())], None, hits),
+        Phase::Result if app.self_grades() => {
+            // A written answer: he compares it with the Lösung himself; both keys move on.
+            put(f, vec![Span::styled("←", key), Span::raw(" nicht ganz")], Some(Key::Left), hits);
+            put(f, vec![Span::styled("Enter", key), Span::raw(" hatte ich")], Some(Key::Enter), hits);
+        }
         Phase::Result => {
             // One button per action; the same in the same places, whatever the result says.
             if !app.is_write() {
