@@ -1,9 +1,10 @@
 name: release
 
 # One button: Actions → release → Run workflow. Tests and clippy must pass on Linux and
-# Windows before anything is built; then the five binaries (plus `pp-import`, the script
-# import, where PyInstaller can build it natively) are built and attached to the
-# release `v<version>` (version from Cargo.toml). Bump the version in Cargo.toml first:
+# Windows before anything is built; then the five binaries are built and attached to the
+# release `v<version>` (version from Cargo.toml). `pp-import`, the script import, is its own
+# archive `pp-import-<target>` where PyInstaller can build it natively: it carries Python and
+# PyMuPDF (~125 MB), so pp stays ~4 MB for anyone who does not import the PDFs. Bump the version in Cargo.toml first:
 # an existing release is never overwritten. Nothing runs on a plain push.
 on:
   workflow_dispatch:
@@ -122,8 +123,8 @@ jobs:
           $name = "pp-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
-          if (Test-Path importer/pp-import.exe) { Copy-Item importer/pp-import.exe dist/ }
           Compress-Archive -Path "dist/*" -DestinationPath "$name.zip"
+          if (Test-Path importer/pp-import.exe) { Compress-Archive -Path importer/pp-import.exe -DestinationPath "pp-import-${{ matrix.target }}.zip" }
 
       - name: Package (Unix)
         if: matrix.archive == 'tar.gz'
@@ -132,13 +133,15 @@ jobs:
           name="pp-${{ matrix.target }}"
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
-          if [ -f importer/pp-import ]; then cp importer/pp-import dist/; fi
           tar -czf "$name.tar.gz" -C dist $(ls dist)
+          if [ -f importer/pp-import ]; then tar -czf "pp-import-${{ matrix.target }}.tar.gz" -C importer pp-import; fi
 
       - uses: actions/upload-artifact@v7
         with:
           name: pp-${{ matrix.target }}
-          path: pp-${{ matrix.target }}.${{ matrix.archive }}
+          path: |
+            pp-${{ matrix.target }}.${{ matrix.archive }}
+            pp-import-${{ matrix.target }}.${{ matrix.archive }}
           if-no-files-found: error
 
   release:

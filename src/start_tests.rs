@@ -87,7 +87,7 @@ fn pdfs_without_an_importer_say_why() {
     let pdfs = pdf_dir("noimp");
     let mut st = Start::new(PathBuf::from("/default"), None, Script::NoImporter);
     assert_eq!(st.dropped(&pdfs.display().to_string()), Step::Stay);
-    assert!(st.note.as_deref().unwrap().contains("PDF-Import ist nicht installiert"));
+    assert!(st.note.as_deref().unwrap().contains("PDF-Import fehlt"));
 }
 
 #[test]
@@ -133,4 +133,16 @@ fn a_folder_that_is_neither_gets_a_note() {
     let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
     assert_eq!(st.dropped(&other.display().to_string()), Step::Stay);
     assert!(st.note.as_deref().unwrap().starts_with("Weder"));
+}
+
+/// User report (macOS): typing "/" took the root folder as a drop after a moment, so a path had
+/// to start with a blank. A burst shorter than a path is typing; it waits for Enter.
+#[test]
+fn a_typed_slash_is_not_a_dropped_root_folder() {
+    let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
+    let t = Instant::now();
+    assert_eq!(st.on_key(Key::Char('/'), t), Step::Stay);
+    assert_eq!(st.tick(t + Duration::from_secs(1)), Step::Stay);
+    assert_eq!(st.typed, "/");
+    assert_eq!(st.note, None);
 }

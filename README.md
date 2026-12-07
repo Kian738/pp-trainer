@@ -8,8 +8,9 @@ compiles and runs it, and compares the real output with the prediction.
 
 1. Download the archive for your system from
    [Releases](https://github.com/Kian738/pp-trainer/releases/latest) and put `pp`
-   (`pp.exe` on Windows) somewhere on your `PATH`, with `pp-import` from the same archive
-   next to it (it builds the task texts from the script PDFs, see *Content*).
+   (`pp.exe` on Windows) somewhere on your `PATH`. For the task texts from the script PDFs
+   (see *Content*) also download `pp-import-<system>` (~125 MB, it carries Python) and put
+   `pp-import` next to `pp`; practising works without it.
 2. pp needs `gcc` and `git`:
    - Windows: [MSYS2](https://www.msys2.org/) (`pacman -S mingw-w64-ucrt-x86_64-gcc`, then add
      `C:\msys64\ucrt64\bin` to `PATH`) and [Git for Windows](https://git-scm.com/download/win).
@@ -138,7 +139,7 @@ their direct subfolders) and writes the content folder (`PP_CONTENT`, else
 `%USERPROFILE%\.pp-trainer\content`) in about two minutes; the header says when it is done,
 and the task texts appear without a restart. Nothing is changed when a task is not found.
 
-On another machine (a server, a second laptop, Linux ARM without `pp-import`): zip the
+On another machine (a server, a second laptop, Linux ARM or Intel Mac, which have no `pp-import`): zip the
 content folder (Explorer "In ZIP-Datei komprimieren", `Compress-Archive`, `zip -r`; with or
 without the `content` folder inside) and put `content.zip` next to `pp` or into the folder pp
 starts in. At start pp unpacks it into the content folder and says so in the footer; the same

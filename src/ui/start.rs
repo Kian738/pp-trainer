@@ -36,7 +36,7 @@ fn course_row(st: &Start) -> Line<'_> {
 fn script_row(st: &Start) -> Line<'_> {
     let name = "Skript";
     match &st.script {
-        Script::NoImporter => row("○", dim(), name, "PDF-Import nicht installiert · üben geht auch ohne".into()),
+        Script::NoImporter => row("○", dim(), name, "PDF-Import fehlt: eigener Download auf der Release-Seite · üben geht auch ohne".into()),
         Script::Missing => row("○", dim(), name, "Ordner mit den Skript-PDFs hineinziehen (optional)".into()),
         Script::Present => row("✓", green(), name, "vorhanden".into()),
         Script::Importing => row("…", Style::default().fg(ACCENT), name, "wird aus den PDFs gebaut, etwa 2 min …".into()),
@@ -172,6 +172,6 @@ mod tests {
     #[test]
     fn without_the_importer_the_script_row_uses_no_internal_name() {
         let s = text(&Start::new(PathBuf::from("/d"), None, Script::NoImporter));
-        assert!(s.contains("PDF-Import nicht installiert") && !s.contains("pp-import"), "{s}");
+        assert!(s.contains("PDF-Import fehlt") && !s.contains("pp-import"), "{s}");
     }
 }
