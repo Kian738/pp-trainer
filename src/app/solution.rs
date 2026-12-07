@@ -24,6 +24,12 @@ impl App {
         self.content.as_ref()?.solution.as_deref().filter(|s| one_file && !s.trim().is_empty())
     }
 
+    /// His code is the solution's, apart from whitespace (he typed it or copied it).
+    pub fn code_is_solution(&self) -> bool {
+        let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+        self.solution_code().is_some_and(|s| squeeze(s) == squeeze(&self.code))
+    }
+
     /// What the solution printed, once it built and ran to its end.
     pub fn solution_output(&self) -> Option<&str> {
         let o = self.sol.outcome.as_ref().filter(|o| o.compiled())?;

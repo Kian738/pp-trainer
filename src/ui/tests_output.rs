@@ -75,8 +75,8 @@ fn a_revealed_tipp_stays_visible_in_the_result_phase() {
     m.put("05.06m_ß", "c", c);
     let mut a = app_on(FakeSource::with(&[("05.06m_ß", "p.c", gap)]), m);
     a.on_key(Key::Tip);
-    let fx = a.on_key(Key::Right);
-    let job = fx.into_iter().find_map(|e| if let Effect::Run(j) = e { Some(j) } else { None }).expect("→ runs a write task");
+    let fx = a.on_key(Key::Run);
+    let job = fx.into_iter().find_map(|e| if let Effect::Run(j) = e { Some(j) } else { None }).expect("x runs a write task");
     a.on_outcome(&job, Outcome { run: Some(ran("ß: 3c\n")), ..Outcome::default() });
     assert_eq!(a.phase, Phase::Result);
     let (s, hits) = render(&a, 120, 30);

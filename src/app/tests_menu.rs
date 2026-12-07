@@ -128,9 +128,7 @@ fn esc_closes_the_list_first_and_the_menu_opens_with_the_next_esc() {
 #[test]
 fn the_done_screen_has_a_menu_without_file_actions() {
     let mut r = rig();
-    for _ in 0..3 {
-        r.app.advance();
-    }
+    r.app.finish_all();
     assert_eq!(r.app.phase, Phase::Done);
     open_menu(&mut r);
     assert_eq!(letters(&r.app), "lhq");

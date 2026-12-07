@@ -199,36 +199,86 @@ fn open_ones_come_back_after_the_new_ones_and_then_it_is_all_done() {
     r.app.on_key(Key::Enter); // mismatch: open, on to the next new one
     assert_eq!(r.app.current().unwrap().name, "05.06m_ß");
     r.app.goto(0);
-    r.app.advance(); // done; 05.06m is still new
+    r.app.advance(); // skipped; 05.06m is still new
     assert_eq!(r.app.current().unwrap().name, "05.06m_ß");
-    r.app.advance(); // done; nothing new is left, the open one returns
-    assert_eq!(r.app.current().unwrap().name, "04.06i_integer_promotion");
+    r.app.advance(); // skipped; nothing new is left, the skipped one returns first in order
+    assert_eq!(r.app.current().unwrap().name, "04.05d_command_chaining");
     r.app.advance();
+    assert_eq!(r.app.current().unwrap().name, "04.06i_integer_promotion", "then the open one");
+    assert_eq!(r.app.state.cards["04.06i_integer_promotion"].last, Some(Mark::Open));
+    r.app.finish_all();
     assert_eq!(r.app.phase, Phase::Done);
     r.app.on_key(Key::Quit);
     assert!(!r.marker.last.borrow().as_ref().unwrap().active);
 }
 
 #[test]
-fn nochmal_stays_on_the_example_and_clears_the_prediction() {
+fn strg_r_starts_the_prediction_over_on_the_same_example() {
     let mut r = rig();
     r.app.goto(1);
     typed(&mut r.app, "b: 255");
     run_with(&mut r.app, "b: 4294967295
 ");
-    r.app.on_key(Key::Left);
+    assert!(r.app.resets_prediction());
+    r.app.on_key(Key::Down);
+    r.app.on_key(Key::Restart);
     assert_eq!((r.app.phase, r.app.input.text.as_str()), (Phase::Predict, ""));
     assert_eq!(r.app.current().unwrap().name, "04.06i_integer_promotion");
-    assert!(r.app.result().is_some(), "the result stays until the new run");
-    assert!(r.app.state.cards.is_empty(), "nochmal records nothing");
-    r.app.on_key(Key::Down);
-    r.app.on_key(Key::Down);
-    run_with(&mut r.app, "b: 4294967295
-");
-    r.app.on_key(Key::Down);
-    r.app.on_key(Key::Left);
-    assert_eq!((r.app.task_off, r.app.result_off), (None, 0), "nochmal shows the task like a fresh visit");
+    assert!(r.app.result().is_none(), "the old result goes too");
+    assert!(r.app.state.cards.is_empty(), "von vorn records nothing");
+    assert_eq!((r.app.task_off, r.app.result_off), (None, 0), "the task like a fresh visit");
     assert_eq!(r.marker.last.borrow().as_ref().unwrap().graded, 0);
+    assert!(!r.app.resets_prediction(), "nothing left to reset");
+}
+
+#[test]
+fn left_goes_to_the_example_before_and_right_skips_without_a_check() {
+    let mut r = rig();
+    r.app.goto(1);
+    r.app.on_key(Key::Left);
+    assert_eq!(r.app.idx, 0);
+    assert!(r.app.state.cards.is_empty(), "going back records nothing");
+    let name = r.app.current().unwrap().name.clone();
+    r.app.on_key(Key::Right);
+    assert_eq!(r.app.state.cards[&name].last, Some(Mark::Skipped));
+    assert_eq!(crate::schedule::state_word(r.app.state.cards.get(&name)), "übersprungen");
+    assert_ne!(r.app.current().unwrap().name, name);
+}
+
+#[test]
+fn with_text_in_the_field_the_arrows_move_the_cursor() {
+    let mut r = rig();
+    r.app.goto(1);
+    typed(&mut r.app, "ab");
+    r.app.on_key(Key::Left);
+    r.app.on_key(Key::Right);
+    r.app.on_key(Key::Left);
+    assert_eq!((r.app.idx, r.app.input.cursor), (1, 1));
+    assert!(r.app.state.cards.is_empty());
+}
+
+#[test]
+fn enter_fills_the_slots_line_by_line_and_runs_on_the_last() {
+    let mut r = rig();
+    let mut c = Content::default();
+    c.expected.insert("p.c".into(), "1\n2\n3".into());
+    r.content.put("04.06i_integer_promotion", "c", c);
+    r.app.goto(1);
+    assert_eq!(r.app.slots(), 3, "one slot per output line");
+    typed(&mut r.app, "1");
+    assert!(no_prebuilds(r.app.on_key(Key::Enter)).is_empty(), "Enter goes to the next slot");
+    typed(&mut r.app, "2");
+    r.app.on_key(Key::Enter);
+    typed(&mut r.app, "3");
+    assert_eq!(r.app.input.text, "1\n2\n3");
+    let fx = no_prebuilds(r.app.on_key(Key::Enter));
+    assert!(matches!(fx.as_slice(), [Effect::Run(_)]), "the last slot runs: {fx:?}");
+    // An empty line, or Enter before the end, runs at once: he is done typing.
+    r.app.goto(1);
+    typed(&mut r.app, "1");
+    r.app.on_key(Key::ShiftEnter);
+    let fx = no_prebuilds(r.app.on_key(Key::Enter));
+    assert!(matches!(fx.as_slice(), [Effect::Run(_)]), "{fx:?}");
 }
 
 #[test]

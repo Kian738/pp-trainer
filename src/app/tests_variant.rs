@@ -226,7 +226,7 @@ fn leaving_and_undo_bring_the_original_code_back() {
     b.end_number_drag();
     b.on_key(Key::CodeDown);
     assert!(b.variant.is_some());
-    b.on_key(Key::Left);
+    b.on_key(Key::Restart);
     assert!(b.variant.is_none() && b.code == CODE && b.phase == Phase::Predict);
 }
 

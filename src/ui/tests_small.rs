@@ -38,8 +38,7 @@ fn predict_result() -> App {
 
 fn done() -> App {
     let mut a = app();
-    a.advance();
-    a.advance();
+    a.finish_all();
     a
 }
 

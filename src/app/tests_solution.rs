@@ -143,8 +143,8 @@ fn a_question_shows_the_answer_only_after_his_attempt() {
 }
 
 #[test]
-fn enter_is_hatte_ich_and_left_is_nicht_ganz() {
-    for (key, mark) in [(Key::Enter, Mark::Done), (Key::Left, Mark::Open)] {
+fn enter_is_hatte_ich_and_right_is_nicht_ganz() {
+    for (key, mark) in [(Key::Enter, Mark::Done), (Key::Right, Mark::Open)] {
         let mut r = question();
         run_with(&mut r.app, "b: 4294967295\n");
         r.app.on_key(key);
@@ -166,4 +166,16 @@ fn a_write_task_stays_one_after_he_wrote_code() {
     r.app.goto(1);
     assert!(r.app.is_write());
     assert!(!render(&r.app).contains("Was gibt es aus?"));
+}
+
+/// Regression (04.05): his code was the Musterlösung and the example stayed offen. And moving
+/// on without a run is a skip, not erledigt.
+#[test]
+fn a_write_task_is_skipped_without_a_run_and_done_when_his_code_is_the_solution() {
+    let mut r = write_task();
+    assert_eq!(r.app.suggested(), Mark::Skipped);
+    r.src.put(EX, "p.c", "char b = 0xff;\n\tprintf(\"b: %d\\n\",  b);\n");
+    saved(&mut r);
+    assert!(r.app.code_is_solution(), "whitespace does not count");
+    assert_eq!(r.app.suggested(), Mark::Done, "whatever the run prints");
 }

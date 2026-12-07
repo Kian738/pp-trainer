@@ -18,7 +18,7 @@ const H: u16 = 30;
 /// A write task whose reference is the `soll:` comments of `code`, run with `stdout`.
 fn written(code: &str, stdout: &str) -> App {
     let mut a = app_on(FakeSource::with(&[("05.06l_pi", "p.c", code)]), MemContent::default());
-    let fx = a.on_key(Key::Right);
+    let fx = a.on_key(Key::Run);
     let job = fx
         .into_iter()
         .find_map(|e| match e {

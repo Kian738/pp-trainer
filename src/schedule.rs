@@ -1,5 +1,5 @@
-//! What the trainer remembers: an example is new, open (he moved on from a wrong result) or
-//! done (he moved on from a right one). No days and no returns: the next example is the next new
+//! What the trainer remembers: an example is new, open (he moved on from a wrong result),
+//! skipped (he moved on before a check) or done (he moved on from a right one). No days and no returns: the next example is the next new
 //! one, then the next open one, like Rustlings.
 
 use crate::catalog::Example;
@@ -15,6 +15,8 @@ pub enum Mark {
     Done,
     #[serde(alias = "nochmal")]
     Open,
+    /// He went on before anything was checked: no run, no answer.
+    Skipped,
 }
 
 /// What the trainer remembers about one example folder. Old files also carry `round` and `due`;
@@ -31,22 +33,28 @@ impl Card {
         self.seen.is_none()
     }
 
-    /// Moved on from it with a result that did not match.
+    /// Moved on from it with a result that did not match, or before a check: it comes back.
     pub fn is_open(&self) -> bool {
-        !self.is_new() && self.last == Some(Mark::Open)
+        !self.is_new() && matches!(self.last, Some(Mark::Open | Mark::Skipped))
     }
 }
 
 /// The card after he moved on with `mark`.
+/// Passing by (skipped) never takes back a check he made on an earlier visit.
 pub fn record(card: &Card, mark: Mark, today: NaiveDate) -> Card {
-    Card { seen: card.seen.or(Some(today)), last: Some(mark) }
+    let last = match (mark, card.last) {
+        (Mark::Skipped, Some(earlier @ (Mark::Done | Mark::Open))) => earlier,
+        _ => mark,
+    };
+    Card { seen: card.seen.or(Some(today)), last: Some(last) }
 }
 
-/// "neu", "offen" or "erledigt": the same words in the header and in the list.
+/// "neu", "offen", "übersprungen" or "erledigt": the same words in the header and in the list.
 pub fn state_word(card: Option<&Card>) -> &'static str {
     match card {
         None => "neu",
         Some(c) if c.is_new() => "neu",
+        Some(c) if c.last == Some(Mark::Skipped) => "übersprungen",
         Some(c) if c.is_open() => "offen",
         Some(_) => "erledigt",
     }
@@ -165,6 +173,22 @@ mod tests {
         assert_eq!(progress(&e, &cards), [(4, 0, 2), (5, 0, 1)], "seen and open is not done");
         cards.insert("04.01a".into(), rec(Mark::Done));
         assert_eq!(progress(&e, &cards), [(4, 1, 2), (5, 0, 1)]);
+    }
+
+    #[test]
+    fn a_skip_says_uebersprungen_comes_back_and_never_takes_back_a_check() {
+        let skipped = rec(Mark::Skipped);
+        assert_eq!(state_word(Some(&skipped)), "übersprungen");
+        assert!(skipped.is_open(), "it comes back like an open one");
+        assert_eq!(record(&rec(Mark::Done), Mark::Skipped, day(3)).last, Some(Mark::Done));
+        assert_eq!(record(&rec(Mark::Open), Mark::Skipped, day(3)).last, Some(Mark::Open));
+        assert_eq!(record(&skipped, Mark::Done, day(3)).last, Some(Mark::Done));
+        let e = ex(&["04.01a", "04.01b"]);
+        let mut cards = Cards::new();
+        cards.insert("04.01a".into(), rec(Mark::Done));
+        cards.insert("04.01b".into(), skipped);
+        assert_eq!(next(&e, &cards, Some(1)), Some(1));
+        assert!(serde_json::to_string(&cards).unwrap().contains(r#""last":"skipped""#));
     }
 
     /// Guard for the class: the header number is exactly the examples the list calls erledigt.

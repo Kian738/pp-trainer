@@ -105,16 +105,16 @@ fn a_pull_request_asks_for_a_pull_and_results_arrive_in_the_header_state() {
 }
 
 #[test]
-fn right_runs_a_write_task_as_it_is_without_a_save() {
+fn menu_x_runs_a_write_task_as_it_is_without_a_save() {
     let mut r = rig();
     r.app.goto(WRITE);
     r.app.take_effects();
-    let fx = r.app.on_key(Key::Right);
+    let fx = r.app.on_key(Key::Run);
     assert!(fx.iter().any(|e| matches!(e, Effect::Run(_))), "{fx:?}");
     assert_eq!(r.app.phase, Phase::Running);
     assert!(r.app.notice.is_none(), "no \"gespeichert\": nothing was saved");
     r.app.goto(PREDICT);
     r.app.take_effects();
-    let fx = r.app.on_key(Key::Right);
-    assert!(!fx.iter().any(|e| matches!(e, Effect::Run(_))), "in a prediction → moves the text cursor");
+    let fx = r.app.on_key(Key::Run);
+    assert!(!fx.iter().any(|e| matches!(e, Effect::Run(_))), "a prediction runs with Enter only");
 }

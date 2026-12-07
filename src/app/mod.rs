@@ -350,6 +350,16 @@ impl App {
         self.examples.iter().position(|e| e.name == name)
     }
 
+    /// Tests: every example checked, then on (the screen says "Alles durch").
+    #[cfg(test)]
+    pub(crate) fn finish_all(&mut self) {
+        let names: Vec<String> = self.examples.iter().map(|e| e.name.clone()).collect();
+        for n in names {
+            self.state.cards.insert(n, schedule::record(&Default::default(), schedule::Mark::Done, self.today));
+        }
+        self.advance();
+    }
+
     /// Shows example `i` from the start.
     pub fn goto(&mut self, i: usize) {
         if self.examples.is_empty() {

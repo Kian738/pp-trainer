@@ -170,7 +170,7 @@ fn the_question_is_labelled_and_back_to_the_task_lands_on_it() {
 fn after_a_run_the_script_explanation_shows_as_a_tipp_even_when_none_was_asked_for() {
     // User report: "Soll das mit dem Tipp nicht immer gelesen werden? Also auch wenn man die Aufgabe so gelöst kriegt?"
     let mut a = write_app(GAP, content(Some("ß: 3c"), "Hex ist Basis 16.", "Schreibe."));
-    let fx = a.on_key(Key::Right);
+    let fx = a.on_key(Key::Run);
     let job = fx.into_iter().find_map(|e| if let Effect::Run(j) = e { Some(j) } else { None }).expect("runs");
     a.on_outcome(&job, Outcome { run: Some(super::tests::ran("ß: 3c\n")), ..Outcome::default() });
     let (s, _) = render(&a, 120, 30);

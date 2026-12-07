@@ -26,8 +26,9 @@ impl App {
                 return vec![];
             }
         }
-        // Shift+Enter means Enter everywhere but in the reader's search.
-        let key = if key == Key::ShiftEnter { Key::Enter } else { key };
+        // Shift+Enter means Enter everywhere but in the reader's search and the prediction field.
+        let field = self.phase == Phase::Predict && !self.is_write() && !self.menu && self.list.is_none();
+        let key = if key == Key::ShiftEnter && !field { Key::Enter } else { key };
         if self.menu {
             return self.on_menu_key(key);
         }
@@ -45,6 +46,10 @@ impl App {
             Key::Script if self.script.is_some() => self.open_reader(None),
             Key::Tip if self.tip_available() => self.on_tip(),
             Key::Restart if self.restart_offered() => return self.restart(),
+            Key::Restart if self.resets_prediction() => {
+                self.goto(self.idx);
+                self.set_hint("von vorn");
+            }
             Key::Undo if self.restored.is_some() => return self.undo_restart(),
             Key::PageDown if !self.examples.is_empty() => {
                 if self.idx + 1 < self.examples.len() {
@@ -53,13 +58,7 @@ impl App {
                     self.set_hint("Ende");
                 }
             }
-            Key::PageUp if !self.examples.is_empty() => {
-                if self.idx > 0 {
-                    self.goto(self.idx - 1);
-                } else {
-                    self.set_hint("Anfang");
-                }
-            }
+            Key::PageUp if !self.examples.is_empty() => self.previous(),
             Key::Figure if self.phase != Phase::Done => return self.on_figure(),
             Key::OpenFigure if self.phase != Phase::Done => return self.on_open_figure(),
             Key::Up => self.scroll_panel(true, 1),
@@ -78,6 +77,7 @@ impl App {
                 }
             }
             Key::Open if self.phase != Phase::Done => return self.edit(),
+            Key::Run if self.enter_edits() => return self.run(false),
             _ => return self.on_phase_key(key),
         }
         vec![]
@@ -146,20 +146,65 @@ impl App {
         self.phase == Phase::Predict && self.is_write()
     }
 
+    /// The example before this one in course order (← and Bild↑); nothing is recorded.
+    pub(super) fn previous(&mut self) {
+        if self.idx > 0 {
+            self.goto(self.idx - 1);
+        } else {
+            self.set_hint("Anfang");
+        }
+    }
+
+    /// Strg+R on a prediction: the visit starts over (his guess and the runs go).
+    pub fn resets_prediction(&self) -> bool {
+        !self.is_write()
+            && matches!(self.phase, Phase::Predict | Phase::Result)
+            && (!self.input.text.is_empty() || !self.results.is_empty())
+    }
+
+    /// The prediction field: how many lines the output has (its slots), at least one.
+    pub fn slots(&self) -> usize {
+        if self.is_write() {
+            return 1;
+        }
+        self.reference().map_or(1, |r| r.lines().count().max(1))
+    }
+
+    /// Enter in the field goes to the next slot instead of running: the line he is on is the
+    /// last one, it has text, and the output has more lines than he wrote.
+    pub fn enter_breaks_line(&self) -> bool {
+        let text = &self.input.text;
+        let before: String = text.chars().take(self.input.cursor).collect();
+        let on_last = !text.chars().skip(self.input.cursor).any(|c| c == '\n');
+        let line = before.rsplit('\n').next().unwrap_or("");
+        on_last && !line.trim().is_empty() && text.split('\n').count() < self.slots()
+    }
+
+    /// One key table: Enter is the phase's main action, → the next example (a skip when
+    /// nothing was checked), ← the one before; in the prediction field the arrows move the
+    /// cursor while there is text.
     fn on_phase_key(&mut self, key: Key) -> Vec<Effect> {
+        let typing = self.phase == Phase::Predict && !self.is_write() && !self.input.text.is_empty();
+        match key {
+            Key::Right if !typing && matches!(self.phase, Phase::Predict) => return self.go_on(),
+            Key::Left if !typing && matches!(self.phase, Phase::Predict | Phase::Result) => {
+                self.previous();
+                return vec![];
+            }
+            _ => {}
+        }
         match self.phase {
             Phase::Done => {}
             Phase::Result => match key {
                 // A written answer: he says whether he had it, and that moves on.
                 Key::Enter if self.self_grades() => self.grade(crate::schedule::Mark::Done),
-                Key::Left if self.self_grades() => self.grade(crate::schedule::Mark::Open),
+                Key::Right if self.self_grades() => self.grade(crate::schedule::Mark::Open),
                 // A build that did not compile: Enter goes to the error; → still moves on.
                 Key::Enter => match self.first_error_line() {
                     Some(line) => return self.edit_at(line),
                     None => self.weiter(),
                 },
                 Key::Right => self.weiter(),
-                Key::Left => self.nochmal(),
                 // Typing again starts a new prediction for an experiment (not for a write task).
                 Key::Char(c) if !self.is_write() => {
                     self.input.clear();
@@ -181,11 +226,11 @@ impl App {
             }
             Phase::Predict => match key {
                 Key::Enter if self.enter_edits() => return self.edit(),
+                Key::Enter | Key::ShiftEnter if self.is_write() => {}
+                Key::Enter if self.enter_breaks_line() => self.input.insert('\n'),
+                Key::ShiftEnter => self.input.insert('\n'),
                 Key::Enter if self.kind() == crate::kind::Kind::Chain => return self.run_chain(),
                 Key::Enter => return self.run(false),
-                // A write task whose file is already complete (or that he wants to try as it
-                // is) runs without a save: → is "go on" everywhere.
-                Key::Right if self.is_write() => return self.run(false),
                 // A write task has no prediction field: he writes in the editor.
                 _ if self.is_write() => {}
                 Key::Char(c) => self.input.insert(c),
@@ -202,6 +247,12 @@ impl App {
                 _ => {}
             },
         }
+        vec![]
+    }
+
+    /// → before a result: on to the next example; what was not checked counts as skipped.
+    fn go_on(&mut self) -> Vec<Effect> {
+        self.advance();
         vec![]
     }
 

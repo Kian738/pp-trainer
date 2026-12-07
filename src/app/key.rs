@@ -55,6 +55,8 @@ pub enum Key {
     Tip,
     /// Menu `s`: read the script full screen.
     Script,
+    /// Menu `x`: run a write task's file as it is, without a save.
+    Run,
     /// Shift+Enter: the previous match in the reader's search (Enter elsewhere).
     ShiftEnter,
     /// One row up or down in the reader (the wheel).

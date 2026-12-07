@@ -69,10 +69,17 @@ impl App {
         }
     }
 
-    /// How the result ends the example: done unless his typed prediction was off.
+    /// How the result ends the example: done unless his typed prediction was off; skipped
+    /// when nothing was checked (no run, no answer). His code equal to the solution is done.
     pub fn suggested(&self) -> Mark {
         if let Some(own) = self.own_grade() {
             return own;
+        }
+        if self.is_write() && self.code_is_solution() {
+            return Mark::Done;
+        }
+        if self.result().is_none() {
+            return Mark::Skipped;
         }
         if let Some(mark) = self.kind_suggested() {
             return mark;
@@ -89,7 +96,7 @@ impl App {
     /// Write task: done when the output matches the reference (or there is none to check
     /// against); open when it differs or does not compile.
     fn write_suggested(&self) -> Mark {
-        let Some(r) = self.result() else { return Mark::Done };
+        let Some(r) = self.result() else { return Mark::Skipped };
         let Some(run) = r.outcome.run.as_ref().filter(|_| r.outcome.compiled()) else { return Mark::Open };
         match write_task::check(self.reference().as_deref(), &run.stdout) {
             write_task::Check::Differs { .. } => Mark::Open,

@@ -36,8 +36,7 @@ fn list_open(mut a: App) -> App {
 
 fn done() -> App {
     let mut a = app();
-    a.advance();
-    a.advance();
+    a.finish_all();
     a
 }
 
@@ -79,13 +78,12 @@ fn weiter_is_in_the_result_footer_exactly_once() {
 }
 
 #[test]
-fn a_predict_result_has_nochmal_and_a_write_result_does_not() {
+fn a_predict_result_offers_von_vorn_and_no_arrow_buttons() {
     let (s, hits) = render(&predict_match(), 110, 32);
-    assert!(s.lines().last().unwrap().contains("← nochmal"));
-    assert!(hits.buttons.iter().any(|(_, k)| *k == Key::Left));
-    let (s, hits) = render(&write_result(), 110, 32);
+    assert!(s.lines().last().unwrap().contains("Strg+R von vorn"));
+    assert!(!hits.buttons.iter().any(|(_, k)| *k == Key::Left), "← is a key, not a button");
+    let (s, _) = render(&write_result(), 110, 32);
     assert!(!s.lines().last().unwrap().contains("nochmal"));
-    assert!(!hits.buttons.iter().any(|(_, k)| *k == Key::Left));
 }
 
 fn weiter_colour(a: &App) -> Color {
@@ -136,19 +134,19 @@ fn the_menu_shows_actions_keys_and_how_it_works_in_a_big_terminal() {
             "Tasten",
             "Enter",
             "← →",
+            "Umschalt+Enter",
+            "Strg+R",
             "Tab",
-            "Bild↑ Bild↓",
             "Mausrad",
-            "Strg+L",
             "So geht's",
             "Esc oder Klick schließt",
         ],
     );
-    assert!(!s.contains("Strg+R / Strg+Z"), "write mode only");
+    assert!(!s.contains("Strg+Z"), "write mode only");
     assert!(!s.contains("Abbildung") && !s.contains("Von vorn") && !s.contains("Zurückholen"));
     assert!(hits.menu.width > 0 && hits.menu_rows.len() == 4);
     let (s, _) = render(&menu_open(write_result()), 110, 32);
-    assert!(s.contains("Strg+R / Strg+Z"), "{s}");
+    assert!(s.contains("Strg+Z"), "{s}");
 }
 
 #[test]
@@ -160,11 +158,11 @@ fn the_menu_fits_80_by_24_with_every_line_inside_the_box() {
     let (s, hits) = render(&a, 80, 24);
     let m = hits.menu;
     assert!(m.right() <= 80 && m.bottom() <= 24 && m.width > 0, "{m:?}");
-    wants(&s, &["Von vorn", "Zurückholen", "Beenden", "Strg+R / Strg+Z", "Esc oder Klick schließt"]);
+    wants(&s, &["Von vorn", "Zurückholen", "Beenden", "Strg+Z", "Esc oder Klick schließt"]);
     let (short, _) = render(&a, 80, 20);
     assert!(!short.contains("So geht's"), "dropped first when space is short:
 {short}");
-    wants(&short, &["Beenden", "Strg+R / Strg+Z", "Esc oder Klick schließt"]);
+    wants(&short, &["Beenden", "Strg+Z", "Esc oder Klick schließt"]);
     assert_eq!(hits.menu_rows.len(), a.menu_items().len());
     for (r, _) in &hits.menu_rows {
         assert!(r.x >= m.x && r.right() <= m.right() && r.y > m.y && r.bottom() < m.bottom());

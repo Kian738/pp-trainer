@@ -20,13 +20,13 @@ const SO: &[(&str, &str)] = &[
 /// The frequent keys; the write-mode ones come last.
 const TASTEN: &[(&str, &str)] = &[
     ("Enter", "ausführen · weiter"),
-    ("← →", "nochmal · weiter"),
+    ("← →", "voriges · nächstes Beispiel"),
+    ("Umschalt+Enter", "neue Zeile in der Vorhersage"),
+    ("Strg+R", "von vorn"),
     ("Tab", "nächste Datei im Ordner"),
-    ("Bild↑ Bild↓", "voriges / nächstes Beispiel"),
     ("↑ ↓  Mausrad", "rechte Spalte scrollen"),
-    ("Strg+L", "Liste aller Beispiele"),
 ];
-const TASTEN_WRITE: (&str, &str) = ("Strg+R / Strg+Z", "von vorn / zurückholen");
+const TASTEN_WRITE: (&str, &str) = ("Strg+Z", "von vorn zurückholen");
 
 fn heading(text: &str) -> Line<'static> {
     Line::from(Span::styled(format!(" {text}"), bold()))

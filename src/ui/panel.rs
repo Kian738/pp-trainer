@@ -70,14 +70,21 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) -> Dr
         fixed.push((Line::from(vec![Span::styled("Vorhersagen", bold().fg(ACCENT)), Span::styled(ask, bold())]), 2));
     }
     fixed.push((Line::default(), 3));
-    let mut cursor_x = None;
+    let mut cursor_at = None;
     // After the run the result is in the output pane; the block keeps the mode line only.
     let asking = !write && app.phase != Phase::Result;
     if asking {
+        // One row per line of the output: his lines, then dim empty slots for the rest.
         let text_width = inner.width.saturating_sub(2) as usize;
-        let (shown, x) = visible(&app.input.text, app.input.cursor, text_width);
-        cursor_x = Some(x);
-        fixed.push((Line::from(vec![Span::styled("› ", bold().fg(ACCENT)), Span::raw(shown)]), 0));
+        let (rows, first, row, col) = field(&app.input.text, app.input.cursor, app.slots());
+        for (k, r) in rows.into_iter().enumerate() {
+            let mark = if first + k == 0 { Span::styled("› ", bold().fg(ACCENT)) } else { Span::styled("│ ", dim()) };
+            let (shown, x) = visible(r.as_deref().unwrap_or(""), if k == row { col } else { 0 }, text_width);
+            if k == row {
+                cursor_at = Some((k, x));
+            }
+            fixed.push((Line::from(vec![mark, Span::raw(shown)]), 0));
+        }
         if app.input.text.is_empty() {
             fixed.push((Line::from(Span::styled("Tippen oder nur denken.", dim())), 4));
         }
@@ -96,8 +103,8 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) -> Dr
         }
         fixed.retain(|(_, r)| *r != rank);
     }
-    // Row of the cursor in the field, when there is one.
-    let cursor = cursor_x.and_then(|x| fixed.iter().position(|(_, r)| *r == 0).map(|row| (row, x)));
+    // Row of the cursor in the field, when there is one: the `k`-th row of the field.
+    let cursor = cursor_at.and_then(|(k, x)| fixed.iter().enumerate().filter(|(_, (_, r))| *r == 0).nth(k).map(|(row, _)| (row, x)));
     let fixed: Vec<Line> = fixed.into_iter().map(|(l, _)| l).collect();
     let fixed_h = (fixed.len() as u16).min(inner.height);
     let bottom = Rect { y: inner.bottom() - fixed_h, height: fixed_h, ..inner };
@@ -243,6 +250,24 @@ const COPY_HINT: &str = "klicken kopiert";
 /// Said on a hovered compiler message.
 const GOTO_HINT: &str = "klicken öffnet Zeile";
 
+/// Rows the prediction field shows at most; the cursor's row stays among them.
+const FIELD_ROWS: usize = 6;
+
+/// The field's rows for `text` with `slots` output lines: his lines (`Some`), then empty slots
+/// (`None`), at most [`FIELD_ROWS`]. Also the index of the first shown row, and the cursor's
+/// row (among the shown ones) and column (chars).
+fn field(text: &str, cursor: usize, slots: usize) -> (Vec<Option<String>>, usize, usize, usize) {
+    let before: String = text.chars().take(cursor).collect();
+    let row = before.matches('\n').count();
+    let col = before.rsplit('\n').next().unwrap_or("").chars().count();
+    let mut rows: Vec<Option<String>> = text.split('\n').map(|l| Some(l.to_string())).collect();
+    while rows.len() < slots {
+        rows.push(None);
+    }
+    let first = (row + 1).saturating_sub(FIELD_ROWS);
+    (rows.into_iter().skip(first).take(FIELD_ROWS).collect(), first, row - first, col)
+}
+
 /// The part of `text` that fits `width`, scrolled so the cursor stays visible.
 fn visible(text: &str, cursor: usize, width: usize) -> (String, usize) {
     let chars: Vec<char> = text.chars().collect();
@@ -271,7 +296,17 @@ pub fn done(f: &mut Frame, app: &App, area: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use super::visible;
+    use super::{field, visible};
+
+    #[test]
+    fn the_field_has_a_row_per_output_line_and_follows_the_cursor() {
+        let (rows, first, row, col) = field("a\nbc", 4, 3);
+        assert_eq!(rows, [Some("a".to_string()), Some("bc".into()), None]);
+        assert_eq!((first, row, col), (0, 1, 2));
+        let long = "1\n2\n3\n4\n5\n6\n7\n8";
+        let (rows, first, row, _) = field(long, long.chars().count(), 8);
+        assert_eq!((rows.len(), first, row), (6, 2, 5), "the cursor's row stays in view");
+    }
 
     #[test]
     fn long_predictions_scroll_with_the_cursor() {

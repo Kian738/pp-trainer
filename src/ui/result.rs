@@ -171,7 +171,7 @@ fn body(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, app: &A
             v => Span::styled(v.text(), yellow()),
         };
         section(lines, "Deine Vorhersage", Some(verdict));
-        lines.push(Line::from(prediction_spans(&r.prediction, &c.predicted)));
+        lines.extend(rows(prediction_spans(&r.prediction, &c.predicted)));
     }
     warnings(lines, acts, &o.diags);
 }
@@ -266,6 +266,22 @@ fn output(lines: &mut Vec<Line<'static>>, run: &Ran, cmp: Option<&Comparison>, d
     if !run.stdout.ends_with('\n') && omitted == 0 {
         lines.push(Line::from(Span::styled("(ohne Zeilenumbruch am Ende)", dim())));
     }
+}
+
+/// Spans broken into rows where his text has a line break (Shift+Enter in the field).
+fn rows(spans: Vec<Span<'static>>) -> Vec<Line<'static>> {
+    let mut out = vec![Line::default()];
+    for s in spans {
+        for (k, part) in s.content.split('\n').enumerate() {
+            if k > 0 {
+                out.push(Line::default());
+            }
+            if !part.is_empty() {
+                out.last_mut().unwrap().spans.push(Span::styled(part.to_string(), s.style));
+            }
+        }
+    }
+    out
 }
 
 /// His words as he typed them, spaces kept; each word green when it appears in the output.
@@ -399,6 +415,14 @@ mod tests {
         assert_eq!(t, ["a", "  ", "b", " ", "c"]);
         assert_eq!(spans[0].style.fg, Some(Color::Green));
         assert_eq!(spans[2].style.fg, Some(Color::Red));
+    }
+
+    #[test]
+    fn a_prediction_of_two_lines_is_shown_as_two_rows() {
+        let words = vec![("1".to_string(), true), ("2".to_string(), false)];
+        let l = rows(prediction_spans("1\n2", &words));
+        assert_eq!(text(&l), ["1", "2"]);
+        assert_eq!(l[1].spans[0].style.fg, Some(Color::Red));
     }
 
     #[test]

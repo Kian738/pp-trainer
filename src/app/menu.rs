@@ -30,6 +30,10 @@ impl App {
         if live && self.current_path().is_some() {
             add('e', "Datei in VS Code öffnen", Key::Open, None);
         }
+        // A file that is already complete (or that he wants to try as it is): no save needed.
+        if self.enter_edits() {
+            add('x', "Datei so ausführen", Key::Run, None);
+        }
         if self.tip_available() {
             add('t', "Tipp", Key::Tip, None);
         }

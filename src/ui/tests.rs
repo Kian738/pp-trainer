@@ -95,9 +95,9 @@ fn result_screen_with_a_wrong_word_and_a_warning() {
     answer(&mut a, "b: 4294967295\n", vec![w]);
     // Tall enough for the whole result: the output pane holds at most 40 % of the code column.
     let (s, hits) = render(&a, 120, 40);
-    wants(&s, &["Ausgabe", "Exit 0 · 12 ms", "b: 4294967295", "Deine Vorhersage", "b: 255", "Zeile 1 anders", "Warnung", "Z. 5", "-Woverflow", "← nochmal", "Enter weiter", "▌"]);
+    wants(&s, &["Ausgabe", "Exit 0 · 12 ms", "b: 4294967295", "Deine Vorhersage", "b: 255", "Zeile 1 anders", "Warnung", "Z. 5", "-Woverflow", "Strg+R von vorn", "Enter weiter", "▌"]);
     let keys: Vec<Key> = hits.buttons.iter().map(|h| h.1).collect();
-    assert!(keys.contains(&Key::Left) && keys.contains(&Key::Enter));
+    assert!(keys.contains(&Key::Restart) && keys.contains(&Key::Enter));
     assert!(!keys.contains(&Key::Right), "one button per action: weiter is Enter");
 }
 
@@ -131,8 +131,7 @@ fn gap_examples_say_so() {
 #[test]
 fn done_screen_says_all_through_and_how_to_quit() {
     let mut a = app();
-    a.advance();
-    a.advance();
+    a.finish_all();
     let (s, _) = render(&a, 100, 20);
     wants(&s, &["Alles durch.", "Strg+C beenden", "Kap. 5", "1/1"]);
     assert!(!s.contains("Wiederholung") && !s.contains("Tagen"), "{s}");

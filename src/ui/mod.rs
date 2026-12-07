@@ -442,21 +442,24 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         _ if overlay => {}
         Phase::Predict if app.enter_edits() => {
             put(f, enter("im Editor öffnen".into()), Some(Key::Enter), hits);
-            // Saving runs it; this runs the file as it is, without a change.
-            put(f, vec![Span::styled("→", key), Span::raw(" ausführen")], Some(Key::Right), hits);
+            put(f, vec![Span::styled("→", key), Span::raw(" überspringen")], Some(Key::Right), hits);
         }
-        Phase::Predict => put(f, enter("ausführen".into()), Some(Key::Enter), hits),
+        Phase::Predict => {
+            let word = if app.enter_breaks_line() { "nächste Zeile" } else { "ausführen" };
+            put(f, enter(word.into()), Some(Key::Enter), hits);
+            // With text in the field the arrows move the cursor.
+            if app.input.text.is_empty() {
+                put(f, vec![Span::styled("→", key), Span::raw(" überspringen")], Some(Key::Right), hits);
+            }
+        }
         Phase::Running => put(f, vec![Span::styled("läuft …", dim())], None, hits),
         Phase::Result if app.self_grades() => {
             // A written answer: he compares it with the Lösung himself; both keys move on.
-            put(f, vec![Span::styled("←", key), Span::raw(" nicht ganz")], Some(Key::Left), hits);
             put(f, vec![Span::styled("Enter", key), Span::raw(" hatte ich")], Some(Key::Enter), hits);
+            put(f, vec![Span::styled("→", key), Span::raw(" nicht ganz")], Some(Key::Right), hits);
         }
         Phase::Result => {
             // One button per action; the same in the same places, whatever the result says.
-            if !app.is_write() {
-                put(f, vec![Span::styled("←", key), Span::raw(" nochmal")], Some(Key::Left), hits);
-            }
             let label = match app.next_unrun().and_then(|i| app.current().map(|e| e.files[i].clone())) {
                 Some(file) => format!(" weiter mit {file}"),
                 None => " weiter".into(),
@@ -473,7 +476,7 @@ fn footer(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         }
         Phase::Done => put(f, vec![Span::styled("Strg+C", key), Span::raw(" beenden")], Some(Key::Quit), hits),
     }
-    if app.restart_offered() && !overlay {
+    if (app.restart_offered() || app.resets_prediction()) && !overlay {
         put(f, vec![Span::styled("Strg+R", key), Span::raw(" von vorn")], Some(Key::Restart), hits);
     }
     // After "von vorn": the way back, for this visit.
