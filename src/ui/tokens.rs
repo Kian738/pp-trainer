@@ -20,6 +20,10 @@ pub struct Token {
     pub col: usize,
     pub width: usize,
     pub spot: Spot,
+    /// An inline code run (coloured), not a number or a link.
+    pub code: bool,
+    /// One part of a code run the wrap split over rows: its `Copy` holds the whole run.
+    pub joined: bool,
 }
 
 /// The word that names a section in the text.
@@ -70,7 +74,7 @@ pub fn tokens(line: &Line) -> Vec<Token> {
     };
     let text: Vec<char> = cells.iter().map(|c| c.0).collect();
     let end_col = |i: usize| cells.get(i).map_or_else(|| cells.last().map_or(0, |c| c.2 + c.0.width().unwrap_or(0)), |c| c.2);
-    let span = |a: usize, b: usize, spot: Spot| Token { col: cells[a].2, width: end_col(b) - cells[a].2, spot };
+    let span = |a: usize, b: usize, spot: Spot| Token { col: cells[a].2, width: end_col(b) - cells[a].2, spot, code: false, joined: false };
     let mut out = Vec::new();
     let mut taken = vec![false; cells.len()];
     // "Abschnitt 5.2": the word and the number are one link.
@@ -105,7 +109,7 @@ pub fn tokens(line: &Line) -> Vec<Token> {
         }
         let word: String = text[i..b].iter().collect();
         taken[i..b].iter_mut().for_each(|t| *t = true);
-        out.push(span(i, b, Spot::Copy(word)));
+        out.push(Token { code: true, ..span(i, b, Spot::Copy(word)) });
         i = b;
     }
     // Numbers in the prose: 42, 3.14, 0xff, -1; not a part of a word ("C23", "p1").
@@ -138,6 +142,52 @@ pub fn tokens(line: &Line) -> Vec<Token> {
     }
     out.sort_by_key(|t| t.col);
     out
+}
+
+/// Code runs the wrap split over rows become one: a run that ends its row and one that starts
+/// the next row (after the indent) copy the whole text, so `Sie sagte: "Heute …"` over two rows
+/// is one click (user report: he had to copy each row). The wrap took the blank it broke at, so
+/// the parts are joined with a blank when the source text has them so, else without (a cut word).
+pub fn join_wrapped(rows: &mut [Vec<Token>], lines: &[Line], source: &str) {
+    let source: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text_end = |l: &Line| l.width() - l.spans.iter().flat_map(|s| s.content.chars()).rev().take_while(|c| c.is_whitespace()).count();
+    let text_start = |l: &Line| l.spans.iter().flat_map(|s| s.content.chars()).take_while(|c| c.is_whitespace()).count();
+    let copy = |t: &Token| match &t.spot {
+        Spot::Copy(s) => s.clone(),
+        Spot::Section(_) => String::new(),
+    };
+    let mut k = 0;
+    while k + 1 < rows.len() {
+        // A chain of rows: the last token of each row continues on the next row's first.
+        let mut chain = vec![k];
+        let mut whole = String::new();
+        while let Some(&r) = chain.last() {
+            let (Some(last), Some(next)) = (rows[r].last(), rows.get(r + 1).and_then(|n| n.first())) else { break };
+            let ends = last.code && last.col + last.width >= text_end(&lines[r]);
+            let starts = next.code && next.col <= text_start(&lines[r + 1]);
+            if !(ends && starts) {
+                break;
+            }
+            if whole.is_empty() {
+                whole = copy(last);
+            }
+            let spaced = format!("{whole} {}", copy(next));
+            let tight = format!("{whole}{}", copy(next));
+            whole = if !source.contains(&spaced) && source.contains(&tight) { tight } else { spaced };
+            chain.push(r + 1);
+        }
+        if chain.len() > 1 {
+            for (i, &r) in chain.iter().enumerate() {
+                // A middle row is one token (the run fills it): its first is its last.
+                let t = if i == 0 { rows[r].last_mut() } else { rows[r].first_mut() };
+                if let Some(t) = t {
+                    t.spot = Spot::Copy(whole.clone());
+                    t.joined = true;
+                }
+            }
+        }
+        k = *chain.last().unwrap_or(&k) + 1;
+    }
 }
 
 /// `line` with the cells from column `col` on, `width` of them, restyled by `f`.
@@ -205,6 +255,44 @@ mod tests {
         assert!(words(&bold).is_empty());
         let listing = Line::from(vec![Span::raw("▎ "), Span::styled("1", code), Span::styled(" int x = 5;", code)]);
         assert!(words(&listing).is_empty());
+    }
+
+    fn code_line(prose: &str, code: &str, after: &str) -> Line<'static> {
+        let c = Style::default().fg(Color::Cyan);
+        Line::from(vec![Span::raw(prose.to_string()), Span::styled(code.to_string(), c), Span::raw(after.to_string())])
+    }
+
+    fn joined(lines: &[Line<'static>], source: &str) -> Vec<Vec<(String, bool)>> {
+        let mut rows: Vec<Vec<Token>> = lines.iter().map(tokens).collect();
+        join_wrapped(&mut rows, lines, source);
+        rows.into_iter().map(|r| r.into_iter().map(|t| (match t.spot { Spot::Copy(s) | Spot::Section(s) => s }, t.joined)).collect()).collect()
+    }
+
+    #[test]
+    fn a_code_run_split_by_the_wrap_copies_whole_from_either_row() {
+        // 04.07a: the string to print runs over two rows (user report: copied row by row).
+        let source = "ausgeben: `Sie sagte: \"Heute habe ich noch gar nicht programmiert!\"`";
+        let lines = [code_line("ausgeben: ", "Sie sagte: \"Heute habe ich", ""), code_line("", "noch gar nicht programmiert!\"", "")];
+        let whole = "Sie sagte: \"Heute habe ich noch gar nicht programmiert!\"".to_string();
+        assert_eq!(joined(&lines, source), vec![vec![(whole.clone(), true)], vec![(whole, true)]]);
+    }
+
+    #[test]
+    fn a_word_cut_by_the_wrap_joins_without_a_blank_and_three_rows_chain() {
+        let source = "x `abcdefghijkl` y";
+        let lines = [code_line("x ", "abcd", ""), code_line("", "efgh", ""), code_line("", "ijkl", " y")];
+        let all = joined(&lines, source);
+        assert!(all.iter().all(|r| r[0] == ("abcdefghijkl".to_string(), true)), "{all:?}");
+    }
+
+    #[test]
+    fn runs_that_do_not_touch_the_break_stay_apart() {
+        // The first run stops before the row ends; the second row starts with prose.
+        let lines = [code_line("Typ ", "int", " und"), code_line("dann ", "char", "")];
+        assert_eq!(joined(&lines, ""), vec![vec![("int".to_string(), false)], vec![("char".to_string(), false)]]);
+        // Two numbers across a break are two values, never one.
+        let nums = [Line::from("Werte 5"), Line::from("6 und")];
+        assert_eq!(joined(&nums, "Werte 5 6 und"), vec![vec![("5".to_string(), false)], vec![("6".to_string(), false)]]);
     }
 
     #[test]

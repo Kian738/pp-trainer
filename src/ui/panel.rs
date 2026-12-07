@@ -220,21 +220,31 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
 fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'static>], rows: Rect) {
     act_rows(app, visible, rows, |k| t.meta.get(start + k).and_then(|x| x.action.clone()));
     let mut m = app.metrics.borrow_mut();
+    let mut words: Vec<Vec<super::tokens::Token>> = visible
+        .iter()
+        .enumerate()
+        .map(|(k, line)| if t.meta.get(start + k).is_some_and(|x| x.action.is_some()) { Vec::new() } else { super::tokens::tokens(line) })
+        .collect();
+    let source = app.content.as_ref().map_or(String::new(), |c| crate::markup::plain(&c.task));
+    super::tokens::join_wrapped(&mut words, visible, &source);
+    // A split run is one word: hovering either part reverses both.
+    let hovered = match app.hover {
+        Some(Hover::Token(i)) => words.iter().flatten().nth(i).filter(|w| w.joined).map(|w| w.spot.clone()),
+        _ => None,
+    };
     for (k, line) in visible.iter_mut().enumerate() {
-        if t.meta.get(start + k).is_some_and(|x| x.action.is_some()) {
-            continue;
-        }
-        for w in super::tokens::tokens(line) {
+        for w in std::mem::take(&mut words[k]) {
             let index = m.tokens.len();
             let flash = match &w.spot {
                 Spot::Copy(text) => app.copy_flash(text),
                 Spot::Section(_) => None,
             };
             let link = matches!(w.spot, Spot::Section(_));
+            let lit = app.hover == Some(Hover::Token(index)) || (w.joined && hovered.as_ref() == Some(&w.spot));
             let style = move |s: Style| match flash {
                 Some(true) => s.fg(Color::Black).bg(Color::Green),
                 Some(false) => s.fg(Color::White).bg(Color::Red),
-                None if app.hover == Some(Hover::Token(index)) => s.add_modifier(Modifier::REVERSED),
+                None if lit => s.add_modifier(Modifier::REVERSED),
                 // A link reads as one before the pointer finds it.
                 None if link => s.add_modifier(Modifier::UNDERLINED),
                 None => s,
