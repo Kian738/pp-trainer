@@ -1,0 +1,2043 @@
+{
+ "pages": [
+  69,
+  186
+ ],
+ "examples": [
+  {
+   "file": "04.05a_main.json",
+   "data": {
+    "id": "04.05a_main",
+    "label": "04.05 a)",
+    "section": "4.5 Die Haupt-Funktion main",
+    "page": 83,
+    "task": "",
+    "expected": {
+     "p.c": ""
+    },
+    "explain": "",
+    "figures": [
+     {
+      "page": 84,
+      "box": [
+       224,
+       470,
+       342,
+       751
+      ],
+      "caption": "",
+      "file": "04.05a_main-1.png"
+     }
+    ],
+    "line": 0,
+    "before": null,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.05b_return.json",
+   "data": {
+    "id": "04.05b_return",
+    "label": "04.05 b)",
+    "section": "4.5 Die Haupt-Funktion main",
+    "page": 86,
+    "task": "",
+    "expected": {
+     "p.c": "0"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.05c_no_return.json",
+   "data": {
+    "id": "04.05c_no_return",
+    "label": "04.05 c)",
+    "section": "4.5 Die Haupt-Funktion main",
+    "page": 86,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "04.05d_command_chaining.json",
+   "data": {
+    "id": "04.05d_command_chaining",
+    "label": "04.05 d)",
+    "section": "4.5 Die Haupt-Funktion main",
+    "page": 87,
+    "task": "",
+    "expected": {
+     "p1.c": "p1",
+     "p2.c": "p2",
+     "p3.c": "p3",
+     "p4.c": "p4",
+     "p5.c": "p5",
+     "p6.c": "p6"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "04.06a_hallo.json",
+   "data": {
+    "id": "04.06a_hallo",
+    "label": "04.06 a)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 88,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06b_printf_deklaration.json",
+   "data": {
+    "id": "04.06b_printf_deklaration",
+    "label": "04.06 b)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 88,
+    "task": "",
+    "expected": {
+     "p.c": ""
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "04.06c_printf_deklaration.json",
+   "data": {
+    "id": "04.06c_printf_deklaration",
+    "label": "04.06 c)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 89,
+    "task": "",
+    "expected": {
+     "p.c": ""
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06d_printf_123.json",
+   "data": {
+    "id": "04.06d_printf_123",
+    "label": "04.06 d)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 92,
+    "task": "",
+    "expected": {
+     "p.c": "a: 123\na: 123\na: 7b\na: 173\na: {"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06e_printf_0xffffffff.json",
+   "data": {
+    "id": "04.06e_printf_0xffffffff",
+    "label": "04.06 e)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 93,
+    "task": "",
+    "expected": {
+     "p.c": "a: -1\na: 4294967295\na: ffffffff\na: 37777777777"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06f_printf_literal.json",
+   "data": {
+    "id": "04.06f_printf_literal",
+    "label": "04.06 f)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 93,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06g_A_dez_hex.json",
+   "data": {
+    "id": "04.06g_A_dez_hex",
+    "label": "04.06 g)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 94,
+    "task": "",
+    "expected": {
+     "p.c": "'A': 'A'\n'A': 65\n'A': 0x41"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06h_ascii_100.json",
+   "data": {
+    "id": "04.06h_ascii_100",
+    "label": "04.06 h)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 94,
+    "task": "",
+    "expected": {
+     "p.c": "ASCII[100]: 'd'"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06i_integer_promotion.json",
+   "data": {
+    "id": "04.06i_integer_promotion",
+    "label": "04.06 i)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 95,
+    "task": "",
+    "expected": {
+     "p.c": "a: 127\nb: 4294967295"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "04.06j_integer_promotion.json",
+   "data": {
+    "id": "04.06j_integer_promotion",
+    "label": "04.06 j)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 95,
+    "task": "",
+    "expected": {
+     "p.c": "a: 7f\nb: ffffffff"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "04.06k_unsigned_char.json",
+   "data": {
+    "id": "04.06k_unsigned_char",
+    "label": "04.06 k)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 96,
+    "task": "",
+    "expected": {
+     "p.c": "a: 7f\nb: ff"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06l_laengenangabe_hh.json",
+   "data": {
+    "id": "04.06l_laengenangabe_hh",
+    "label": "04.06 l)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 97,
+    "task": "",
+    "expected": {
+     "p.c": "Ohne Längenangabe: ffffffff\nMit Längenangabe:  ff"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06m_short_laengenangaben.json",
+   "data": {
+    "id": "04.06m_short_laengenangaben",
+    "label": "04.06 m)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 98,
+    "task": "",
+    "expected": {
+     "p.c": "Länge in Byte:       2\nOhne Längenangabe:   ffffffff\nMit Längenangabe h:  ffff\nMit Längenangabe hh: ff"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06n_printf_breite.json",
+   "data": {
+    "id": "04.06n_printf_breite",
+    "label": "04.06 n)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 99,
+    "task": "",
+    "expected": {
+     "p.c": "a: ffff\na: ffff\na:     ffff"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06o_printf_breite_string.json",
+   "data": {
+    "id": "04.06o_printf_breite_string",
+    "label": "04.06 o)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 99,
+    "task": "",
+    "expected": {
+     "p.c": "Hallo\nHallo\n   Hallo"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06p_nachkommastellen.json",
+   "data": {
+    "id": "04.06p_nachkommastellen",
+    "label": "04.06 p)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 100,
+    "task": "",
+    "expected": {
+     "p.c": "1.00\n3.41"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06q_mindestbreite.json",
+   "data": {
+    "id": "04.06q_mindestbreite",
+    "label": "04.06 q)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 101,
+    "task": "",
+    "expected": {
+     "p.c": "123\n123\n000123"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06r_max_zeichenzahl.json",
+   "data": {
+    "id": "04.06r_max_zeichenzahl",
+    "label": "04.06 r)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 101,
+    "task": "",
+    "expected": {
+     "p.c": "[Ha]\n[Hallo]"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06s_linksbündig.json",
+   "data": {
+    "id": "04.06s_linksbündig",
+    "label": "04.06 s)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 102,
+    "task": "",
+    "expected": {
+     "p.c": "[Hallo     ]"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06t_12.json",
+   "data": {
+    "id": "04.06t_12",
+    "label": "04.06 t)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 103,
+    "task": "",
+    "expected": {
+     "p.c": "+0000012\n+00000012"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null,
+    "answer": null
+   }
+  },
+  {
+   "file": "04.06u_0x.json",
+   "data": {
+    "id": "04.06u_0x",
+    "label": "04.06 u)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 103,
+    "task": "",
+    "expected": {
+     "p.c": "0x7b"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.06v_0x_länge_breite.json",
+   "data": {
+    "id": "04.06v_0x_länge_breite",
+    "label": "04.06 v)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 104,
+    "task": "",
+    "expected": {
+     "p.c": "0x00007b\n0x0000007b"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null,
+    "answer": null
+   }
+  },
+  {
+   "file": "04.06w_printf_n.json",
+   "data": {
+    "id": "04.06w_printf_n",
+    "label": "04.06 w)",
+    "section": "4.6 Funktion printf zur Textausgabe",
+    "page": 105,
+    "task": "",
+    "expected": {
+     "p.c": "Hallo\na: 2\nb: 5"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "04.07a_escaping.json",
+   "data": {
+    "id": "04.07a_escaping",
+    "label": "04.07 a)",
+    "section": "4.7 Escaping",
+    "page": 107,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.07b_escaping.json",
+   "data": {
+    "id": "04.07b_escaping",
+    "label": "04.07 b)",
+    "section": "4.7 Escaping",
+    "page": 107,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.07c_escaping.json",
+   "data": {
+    "id": "04.07c_escaping",
+    "label": "04.07 c)",
+    "section": "4.7 Escaping",
+    "page": 108,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "04.08a_comment.json",
+   "data": {
+    "id": "04.08a_comment",
+    "label": "04.08 a)",
+    "section": "4.8 Kommentare",
+    "page": 111,
+    "task": "",
+    "expected": {
+     "p.c": "Zeile  9\nZeile 10\nZeile 11\nZeile 12"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.04a_sizeof_ganzzahl_datentypen.json",
+   "data": {
+    "id": "05.04a_sizeof_ganzzahl_datentypen",
+    "label": "05.04 a)",
+    "section": "5.4 Wortbreiten",
+    "page": 120,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "before": null
+   }
+  },
+  {
+   "file": "05.04b_signed_16_bit.json",
+   "data": {
+    "id": "05.04b_signed_16_bit",
+    "label": "05.04 b)",
+    "section": "5.4 Wortbreiten",
+    "page": 121,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null,
+    "answer": null
+   }
+  },
+  {
+   "file": "05.04c_unsigned_32_bit.json",
+   "data": {
+    "id": "05.04c_unsigned_32_bit",
+    "label": "05.04 c)",
+    "section": "5.4 Wortbreiten",
+    "page": 121,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.04d_sizeof_gleitkomma_datentypen.json",
+   "data": {
+    "id": "05.04d_sizeof_gleitkomma_datentypen",
+    "label": "05.04 d)",
+    "section": "5.4 Gleitkomma-Typspezifizierer – float, double, long double",
+    "page": 123,
+    "task": "",
+    "expected": {
+     "p.c": ""
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.04e_floating_32_bit.json",
+   "data": {
+    "id": "05.04e_floating_32_bit",
+    "label": "05.04 e)",
+    "section": "5.4 Gleitkomma-Typspezifizierer – float, double, long double",
+    "page": 123,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null,
+    "answer": null
+   }
+  },
+  {
+   "file": "05.04f_floating_64_bit.json",
+   "data": {
+    "id": "05.04f_floating_64_bit",
+    "label": "05.04 f)",
+    "section": "5.4 Gleitkomma-Typspezifizierer – float, double, long double",
+    "page": 123,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.04g_bool.json",
+   "data": {
+    "id": "05.04g_bool",
+    "label": "05.04 g)",
+    "section": "5.4 Boolescher Datentyp – bool",
+    "page": 124,
+    "task": "",
+    "expected": {
+     "p.c": "p.c:5:2: error: use of undeclared identifier 'bool'\n    5 |         bool b = false;\n      |         ^\n1 error generated."
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.04h_bitint.json",
+   "data": {
+    "id": "05.04h_bitint",
+    "label": "05.04 h)",
+    "section": "5.4 Ganzzahlen mit spezifizierbarer Wortbreite – _BitInt(N)",
+    "page": 125,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.04i_sizeof_bitint.json",
+   "data": {
+    "id": "05.04i_sizeof_bitint",
+    "label": "05.04 i)",
+    "section": "5.4 Ganzzahlen mit spezifizierbarer Wortbreite – _BitInt(N)",
+    "page": 126,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.04j_bitint_6_bit_signed.json",
+   "data": {
+    "id": "05.04j_bitint_6_bit_signed",
+    "label": "05.04 j)",
+    "section": "5.4 Ganzzahlen mit spezifizierbarer Wortbreite – _BitInt(N)",
+    "page": 127,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.04k_bitint_12_bit_unsigned.json",
+   "data": {
+    "id": "05.04k_bitint_12_bit_unsigned",
+    "label": "05.04 k)",
+    "section": "5.4 Ganzzahlen mit spezifizierbarer Wortbreite – _BitInt(N)",
+    "page": 128,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.04l_complex.json",
+   "data": {
+    "id": "05.04l_complex",
+    "label": "05.04 l)",
+    "section": "5.4 Komplexe Zahlen – _Complex",
+    "page": 128,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.04m_complex_i.json",
+   "data": {
+    "id": "05.04m_complex_i",
+    "label": "05.04 m)",
+    "section": "5.4 Komplexe Zahlen – _Complex",
+    "page": 129,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.04n_decimal_floating_point.json",
+   "data": {
+    "id": "05.04n_decimal_floating_point",
+    "label": "05.04 n)",
+    "section": "5.4 Speichern von Zahlen im Dezimalformat – _Decimal32/64/128",
+    "page": 130,
+    "task": "",
+    "expected": {
+     "p.c": "p.c:5:2: error: GNU decimal type extension not supported\n    5 |         _Decimal32 d;\n      |         ^\n1 error generated."
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.04o_double_121.json",
+   "data": {
+    "id": "05.04o_double_121",
+    "label": "05.04 o)",
+    "section": "5.4 Speichern von Zahlen im Dezimalformat – _Decimal32/64/128",
+    "page": 131,
+    "task": "",
+    "expected": {
+     "p.c": "Passt nicht: 1.1 * 1.1 != 1.21\nb: 1.21000000000000018652"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.04p_decimal64_121.json",
+   "data": {
+    "id": "05.04p_decimal64_121",
+    "label": "05.04 p)",
+    "section": "5.4 Speichern von Zahlen im Dezimalformat – _Decimal32/64/128",
+    "page": 131,
+    "task": "",
+    "expected": {
+     "p.c": "Passt: 1.1 * 1.1  = 1.21"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.05a.json",
+   "data": {
+    "id": "05.05a",
+    "label": "05.05 a)",
+    "section": "5.5 Bezeichner (Identifier) und reservierte Schlüsselwörter",
+    "page": 134,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "answer": null
+   }
+  },
+  {
+   "file": "05.06a_ganzzahl_literal.json",
+   "data": {
+    "id": "05.06a_ganzzahl_literal",
+    "label": "05.06 a)",
+    "section": "5.6 Literale",
+    "page": 136,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [
+     {
+      "page": 137,
+      "box": [
+       102,
+       278,
+       521,
+       626
+      ],
+      "caption": "",
+      "file": "05.06a_ganzzahl_literal-1.png"
+     }
+    ],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.06b_zeichentrenner.json",
+   "data": {
+    "id": "05.06b_zeichentrenner",
+    "label": "05.06 b)",
+    "section": "5.6 Literale",
+    "page": 138,
+    "task": "",
+    "expected": {
+     "p.c": "p.c:5:13: warning: missing terminating ' character [-Winvalid-pp-token]\n    5 |         int a = 123'456;        // Wert 123456\n      |                    ^\np.c:5:13: error: expected ';' at end of declaration\n    5 |         int a = 123'456;        // Wert 123456\n      |                    ^\n      |                    ;\n1 warning and 1 error generated."
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.06c_literal_oktal.json",
+   "data": {
+    "id": "05.06c_literal_oktal",
+    "label": "05.06 c)",
+    "section": "5.6 Literale",
+    "page": 140,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.06d_literal_hex.json",
+   "data": {
+    "id": "05.06d_literal_hex",
+    "label": "05.06 d)",
+    "section": "5.6 Literale",
+    "page": 140,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.06e_literal_binär.json",
+   "data": {
+    "id": "05.06e_literal_binär",
+    "label": "05.06 e)",
+    "section": "5.6 Literale",
+    "page": 140,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.06f_typklasse.json",
+   "data": {
+    "id": "05.06f_typklasse",
+    "label": "05.06 f)",
+    "section": "5.6 Literale",
+    "page": 141,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.06g_literal_long_long.json",
+   "data": {
+    "id": "05.06g_literal_long_long",
+    "label": "05.06 g)",
+    "section": "5.6 Literale",
+    "page": 142,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.06h_int32_uint64.json",
+   "data": {
+    "id": "05.06h_int32_uint64",
+    "label": "05.06 h)",
+    "section": "5.6 Literale",
+    "page": 143,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.06i_uint16.json",
+   "data": {
+    "id": "05.06i_uint16",
+    "label": "05.06 i)",
+    "section": "5.6 Literale",
+    "page": 143,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.06j_e.json",
+   "data": {
+    "id": "05.06j_e",
+    "label": "05.06 j)",
+    "section": "5.6 Literale",
+    "page": 145,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.06k_hex_float.json",
+   "data": {
+    "id": "05.06k_hex_float",
+    "label": "05.06 k)",
+    "section": "5.6 Literale",
+    "page": 146,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.06l_pi.json",
+   "data": {
+    "id": "05.06l_pi",
+    "label": "05.06 l)",
+    "section": "5.6 Literale",
+    "page": 146,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.06m_ß.json",
+   "data": {
+    "id": "05.06m_ß",
+    "label": "05.06 m)",
+    "section": "5.6 Literale",
+    "page": 156,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [
+     {
+      "page": 148,
+      "box": [
+       90,
+       423,
+       477,
+       566
+      ],
+      "caption": "",
+      "file": "05.06m_ß-1.png"
+     },
+     {
+      "page": 153,
+      "box": [
+       100,
+       113,
+       523,
+       262
+      ],
+      "caption": "",
+      "file": "05.06m_ß-2.png"
+     },
+     {
+      "page": 153,
+      "box": [
+       100,
+       470,
+       524,
+       765
+      ],
+      "caption": "",
+      "file": "05.06m_ß-3.png"
+     },
+     {
+      "page": 154,
+      "box": [
+       72,
+       218,
+       495,
+       626
+      ],
+      "caption": "",
+      "file": "05.06m_ß-4.png"
+     }
+    ],
+    "line": 0,
+    "solution": null,
+    "answer": null
+   }
+  },
+  {
+   "file": "05.07a_float_long.json",
+   "data": {
+    "id": "05.07a_float_long",
+    "label": "05.07 a)",
+    "section": "5.7 Typumwandlungen – Casts",
+    "page": 159,
+    "task": "",
+    "expected": {
+     "p.c": "81985531201716224.000000\n81985529216486895"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.07b_implicit_cast_short.json",
+   "data": {
+    "id": "05.07b_implicit_cast_short",
+    "label": "05.07 b)",
+    "section": "5.7 Typumwandlungen – Casts",
+    "page": 160,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "answer": null
+   }
+  },
+  {
+   "file": "05.07c_sizeof_addition.json",
+   "data": {
+    "id": "05.07c_sizeof_addition",
+    "label": "05.07 c)",
+    "section": "5.7 Typumwandlungen – Casts",
+    "page": 161,
+    "task": "",
+    "expected": {
+     "p.c": "Wortbreite des Ausdrucks: 32 Bit"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.07d_implicit_cast_float.json",
+   "data": {
+    "id": "05.07d_implicit_cast_float",
+    "label": "05.07 d)",
+    "section": "5.7 Typumwandlungen – Casts",
+    "page": 161,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "answer": null
+   }
+  },
+  {
+   "file": "05.07e_cast_short.json",
+   "data": {
+    "id": "05.07e_cast_short",
+    "label": "05.07 e)",
+    "section": "5.7 Typumwandlungen – Casts",
+    "page": 162,
+    "task": "",
+    "expected": {
+     "p.c": "c: 0x5679"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null,
+    "answer": null
+   }
+  },
+  {
+   "file": "05.07f_cast_double.json",
+   "data": {
+    "id": "05.07f_cast_double",
+    "label": "05.07 f)",
+    "section": "5.7 Typumwandlungen – Casts",
+    "page": 163,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.07g_runden.json",
+   "data": {
+    "id": "05.07g_runden",
+    "label": "05.07 g)",
+    "section": "5.7 Typumwandlungen – Casts",
+    "page": 163,
+    "task": "",
+    "expected": {
+     "p.c": "a: 3.00000\nb: 4.00000"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.08a_referenzierungsoperator.json",
+   "data": {
+    "id": "05.08a_referenzierungsoperator",
+    "label": "05.08 a)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 164,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [
+     {
+      "page": 164,
+      "box": [
+       169,
+       210,
+       397,
+       383
+      ],
+      "caption": "",
+      "file": "05.08a-1.png"
+     }
+    ],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.08b_dereferenzierungsoperator.json",
+   "data": {
+    "id": "05.08b_dereferenzierungsoperator",
+    "label": "05.08 b)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 165,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [
+     {
+      "page": 165,
+      "box": [
+       198,
+       418,
+       426,
+       591
+      ],
+      "caption": "",
+      "file": "05.08b-1.png"
+     }
+    ],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.08c_void_dereference.json",
+   "data": {
+    "id": "05.08c_void_dereference",
+    "label": "05.08 c)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 166,
+    "task": "",
+    "expected": {
+     "p.c": "p.c:8:17: warning: C does not allow indirection on operand of type 'void *' [-Wvoid-ptr-dereference]\n    8 |         printf(\"%d\\n\", *((void*) &a) );\n      |                        ^~~~~~~~~~~~~\np.c:8:17: error: argument type 'void' is incomplete\n1 warning and 1 error generated."
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.08d_zeiger_auf_int.json",
+   "data": {
+    "id": "05.08d_zeiger_auf_int",
+    "label": "05.08 d)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 167,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [
+     {
+      "page": 167,
+      "box": [
+       99,
+       360,
+       526,
+       483
+      ],
+      "caption": "",
+      "file": "05.08d-1.png"
+     }
+    ],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.08e_zeiger_auf_double.json",
+   "data": {
+    "id": "05.08e_zeiger_auf_double",
+    "label": "05.08 e)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 168,
+    "task": "",
+    "expected": {
+     "p.c": "d: 2469.00"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.08f_sizeof_pointer.json",
+   "data": {
+    "id": "05.08f_sizeof_pointer",
+    "label": "05.08 f)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 168,
+    "task": "",
+    "expected": {
+     "p.c": "sizeof(char*): 8\nsizeof(int*): 8\nsizeof(float*): 8\nsizeof(double*): 8"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.08g_nullptr.json",
+   "data": {
+    "id": "05.08g_nullptr",
+    "label": "05.08 g)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 169,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.08h_int_distance.json",
+   "data": {
+    "id": "05.08h_int_distance",
+    "label": "05.08 h)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 170,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.08i_short_distance.json",
+   "data": {
+    "id": "05.08i_short_distance",
+    "label": "05.08 i)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 172,
+    "task": "",
+    "expected": {
+     "p.c": "short: 2"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.08j_double_distance.json",
+   "data": {
+    "id": "05.08j_double_distance",
+    "label": "05.08 j)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 172,
+    "task": "",
+    "expected": {
+     "p.c": "double: 8"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.08k_byte_order.json",
+   "data": {
+    "id": "05.08k_byte_order",
+    "label": "05.08 k)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 173,
+    "task": "",
+    "expected": {
+     "p.c": "Byte an Adresse &i: 0x78"
+    },
+    "explain": "",
+    "figures": [
+     {
+      "page": 173,
+      "box": [
+       102,
+       459,
+       521,
+       580
+      ],
+      "caption": "",
+      "file": "05.08k_byte_order-1.png"
+     }
+    ],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.08l_0x12.json",
+   "data": {
+    "id": "05.08l_0x12",
+    "label": "05.08 l)",
+    "section": "5.8 Zeiger, Adress- und Dereferenzierungsoperator",
+    "page": 173,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [
+     {
+      "page": 174,
+      "box": [
+       71,
+       519,
+       498,
+       751
+      ],
+      "caption": "",
+      "file": "05.08l-1.png"
+     },
+     {
+      "page": 175,
+      "box": [
+       104,
+       166,
+       519,
+       764
+      ],
+      "caption": "",
+      "file": "05.08l-2.png"
+     },
+     {
+      "page": 177,
+      "box": [
+       99,
+       180,
+       525,
+       402
+      ],
+      "caption": "",
+      "file": "05.08l-3.png"
+     },
+     {
+      "page": 178,
+      "box": [
+       71,
+       196,
+       497,
+       472
+      ],
+      "caption": "",
+      "file": "05.08l-4.png"
+     }
+    ],
+    "line": 0,
+    "solution": null
+   }
+  },
+  {
+   "file": "05.09a_const.json",
+   "data": {
+    "id": "05.09a_const",
+    "label": "05.09 a)",
+    "section": "5.9 Typqualifizierer",
+    "page": 179,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.09b_const_änderung_über_zeiger.json",
+   "data": {
+    "id": "05.09b_const_änderung_über_zeiger",
+    "label": "05.09 b)",
+    "section": "5.9 Typqualifizierer",
+    "page": 180,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.09c_zeiger_auf_const_int.json",
+   "data": {
+    "id": "05.09c_zeiger_auf_const_int",
+    "label": "05.09 c)",
+    "section": "5.9 Typqualifizierer",
+    "page": 180,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.09d_const_global.json",
+   "data": {
+    "id": "05.09d_const_global",
+    "label": "05.09 d)",
+    "section": "5.9 Typqualifizierer",
+    "page": 181,
+    "task": "",
+    "expected": {
+     "p.c": "p.c:7:7: warning: initializing 'int *' with an expression of type 'const int *' discards qualifiers [-Wincompatible-pointer-types-discards-qualifiers]\n    7 |         int *b = &a;    // Compiler-Warnung: initializing 'int *' with an ex-\n      |              ^   ~~\n1 warning generated.\n[1]    33015 bus error  ./p"
+    },
+    "explain": "",
+    "figures": [],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.09e_codeoptimierung.json",
+   "data": {
+    "id": "05.09e_codeoptimierung",
+    "label": "05.09 e)",
+    "section": "5.9 Typqualifizierer",
+    "page": 182,
+    "task": "",
+    "expected": {
+     "p.c": ""
+    },
+    "explain": "",
+    "figures": [
+     {
+      "page": 182,
+      "box": [
+       74,
+       547,
+       493,
+       637
+      ],
+      "caption": "",
+      "file": "107a_codeoptimierung-1.png"
+     }
+    ],
+    "line": 0
+   }
+  },
+  {
+   "file": "05.09f_volatile.json",
+   "data": {
+    "id": "05.09f_volatile",
+    "label": "05.09 f)",
+    "section": "5.9 Typqualifizierer",
+    "page": 183,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [
+     {
+      "page": 183,
+      "box": [
+       102,
+       521,
+       521,
+       733
+      ],
+      "caption": "",
+      "file": "05.09f-1.png"
+     }
+    ],
+    "line": 0
+   }
+  },
+  {
+   "file": "06.01a_times2.json",
+   "data": {
+    "id": "06.01a_times2",
+    "label": "06.01 a)",
+    "section": "6 Funktionen und Typisierung",
+    "page": 186,
+    "task": "",
+    "expected": {},
+    "explain": "",
+    "figures": [
+     {
+      "page": 185,
+      "box": [
+       140,
+       207,
+       484,
+       335
+      ],
+      "caption": "",
+      "file": "06.01a-1.png"
+     }
+    ],
+    "line": 0,
+    "solution": null
+   }
+  }
+ ],
+ "vocab": [
+  "00",
+  "00000",
+  "00000012",
+  "0000012",
+  "00012",
+  "000123",
+  "005",
+  "01234",
+  "01a-1",
+  "04c_unsigned_32_bit",
+  "04o_double_121",
+  "04p_decimal64_121",
+  "05a_main-1",
+  "05b_return",
+  "05c_no_return",
+  "05d",
+  "05d_command_chaining",
+  "06",
+  "06a_ganzzahl_literal-1",
+  "06a_hallo",
+  "06b_printf_deklaration",
+  "06c_printf_deklaration",
+  "06d_printf_123",
+  "06e_printf_0xffffffff",
+  "06f_A_dez_hex",
+  "06h_ascii_100",
+  "06i_integer_promotion",
+  "06j_integer_promotion",
+  "06k_unsigned_char",
+  "06l_laengenangabe_hh",
+  "06m_short_laengenangaben",
+  "06m_ß-1",
+  "06m_ß-2",
+  "06m_ß-3",
+  "06m_ß-4",
+  "06n_printf_breite",
+  "06o_printf_breite_string",
+  "06p_nachkommastellen",
+  "06q_mindestbreite",
+  "06r_max_zeichenzahl",
+  "06s_linksbündig",
+  "06t_12",
+  "06u_0x",
+  "06v_0x_länge_breite",
+  "06w_printf_n",
+  "07a_float_long",
+  "07c_sizeof_addition",
+  "07e_cast_short",
+  "07g_runden",
+  "08a-1",
+  "08a_comment",
+  "08b-1",
+  "08c_void_dereference",
+  "08d-1",
+  "08e_zeiger_auf_double",
+  "08f_sizeof_pointer",
+  "08i_short_distance",
+  "08j_double_distance",
+  "08k_byte_order",
+  "08k_byte_order-1",
+  "08l-1",
+  "08l-2",
+  "08l-3",
+  "08l-4",
+  "09f-1",
+  "0b10010101",
+  "0x0000007b",
+  "0x00007b",
+  "0x1234",
+  "0x41",
+  "0x5679",
+  "0x61bc",
+  "0x7b",
+  "0xffff",
+  "102",
+  "102h_decimal_floating_point",
+  "103",
+  "103b_zeichentrenner",
+  "106",
+  "106d_const_global",
+  "107",
+  "107a_codeoptimierung",
+  "107a_codeoptimierung-1",
+  "109",
+  "110",
+  "111",
+  "117",
+  "120",
+  "120WB",
+  "120uwb",
+  "121",
+  "122",
+  "1234",
+  "12345",
+  "123456",
+  "1234L",
+  "1234LL",
+  "1234e0",
+  "1234l",
+  "1234ll",
+  "132",
+  "133",
+  "134",
+  "135",
+  "136",
+  "137",
+  "138",
+  "139",
+  "140",
+  "142",
+  "143",
+  "144",
+  "146",
+  "147",
+  "149",
+  "150",
+  "151",
+  "152",
+  "153",
+  "154",
+  "155",
+  "156",
+  "157",
+  "158",
+  "159",
+  "160",
+  "161",
+  "162",
+  "163",
+  "164",
+  "165",
+  "166",
+  "167",
+  "168",
+  "169",
+  "170",
+  "171",
+  "172",
+  "173",
+  "174",
+  "175",
+  "176",
+  "177",
+  "178",
+  "179",
+  "180",
+  "181",
+  "182",
+  "183",
+  "184",
+  "185",
+  "186",
+  "21000000000000018652",
+  "225",
+  "2469",
+  "294",
+  "2f",
+  "2s",
+  "33015",
+  "377",
+  "37777777777",
+  "3u",
+  "3uwb",
+  "3wb",
+  "41",
+  "4142136",
+  "4142136e",
+  "4294967294u",
+  "45",
+  "456",
+  "5DF",
+  "5DL",
+  "5F",
+  "5L",
+  "5d",
+  "5dd",
+  "5df",
+  "5dl",
+  "5e-1",
+  "5e0",
+  "5e1",
+  "5f",
+  "5l",
+  "5p-4",
+  "5p0",
+  "65",
+  "65535",
+  "7b",
+  "81985529216486895",
+  "81985531201716224",
+  "82",
+  "83",
+  "836",
+  "84",
+  "85",
+  "86",
+  "87",
+  "88",
+  "89",
+  "92",
+  "93",
+  "94",
+  "95",
+  "96",
+  "98",
+  "99",
+  "AA",
+  "ARM-Plattformen",
+  "Achtung",
+  "Adress-2",
+  "Alternative",
+  "Ausführen",
+  "BEZEICHNER2",
+  "BEZEICHNER3",
+  "Bestimmung",
+  "Blockkommentaren",
+  "Character",
+  "Codeabschnitten",
+  "Computertechnik",
+  "Darstellungen",
+  "Datenformaten",
+  "Dollarzeichen",
+  "EXPONENT",
+  "EXPONENT-TRENNER",
+  "Einzelnes",
+  "Elementen",
+  "Erlaubte",
+  "Exponentialdarstellung",
+  "FEHLER",
+  "Flag",
+  "G",
+  "GNU",
+  "Ganze",
+  "Ganzzahl-Literal",
+  "Groß",
+  "Großbuchstabe",
+  "Größtmöglicher",
+  "H",
+  "Ha",
+  "Hex-Zeichen",
+  "Hexadezimalwert",
+  "Hexziffern",
+  "Installing",
+  "Interpretiert",
+  "KEINE",
+  "Keine",
+  "Kleinschreibung",
+  "Kommentierung",
+  "Konsole",
+  "MANTISSE",
+  "Moodle-Test",
+  "Namen",
+  "OK",
+  "Oktalwert",
+  "Optimierungsverfahren",
+  "Option",
+  "PRÄFIX",
+  "Passt",
+  "Programmausführung",
+  "Präproz",
+  "Quoting",
+  "RESERVIERT",
+  "Richtung",
+  "Rückgabewert-Datentyps",
+  "SUFFIX",
+  "Schreibweise",
+  "Sequenz",
+  "Shell-Parameter",
+  "Speicherseite",
+  "Speicherzugriffsbefehlen",
+  "Stackpointer-Register",
+  "Standardisierungen",
+  "Standards",
+  "Start",
+  "Steuerzeichen",
+  "Temperatur",
+  "Typklassifizierer",
+  "Umgebungsvariable",
+  "Universal",
+  "Unterschied",
+  "Unterstrichen",
+  "VORZEICHEN",
+  "VS",
+  "Wagenrücklauf",
+  "Wide",
+  "Wincompatible-pointer-types-discards",
+  "Winvalid-pp-token",
+  "Wvoid-ptr-dereference",
+  "XYZ",
+  "ZEICHENKETTE",
+  "Zeichenketten-Zeiger",
+  "Zeigeradresse",
+  "_Alignas",
+  "_Alignof",
+  "_Generic",
+  "_My_int",
+  "_Noreturn",
+  "_Static_assert",
+  "_Thread_local",
+  "__attribute__",
+  "__format",
+  "__format__",
+  "__my_int",
+  "__printf__",
+  "__restrict",
+  "aa",
+  "ab1",
+  "abcd",
+  "abcde",
+  "abgelegten",
+  "abstrakten",
+  "alignas",
+  "alignof",
+  "allgemeiner",
+  "allow",
+  "alternativ",
+  "and",
+  "anzureichern",
+  "at",
+  "atomaren",
+  "aufeinanderfolgenden",
+  "auffüllen",
+  "aufzuheben",
+  "auto",
+  "betreffende",
+  "break",
+  "breit",
+  "bus",
+  "case",
+  "cde",
+  "char-Array",
+  "characters",
+  "constexpr",
+  "contain",
+  "continue",
+  "d_const_global",
+  "darin",
+  "decimal",
+  "declaration",
+  "discards",
+  "do",
+  "does",
+  "egal",
+  "else",
+  "end",
+  "endlicher",
+  "entsprechendem",
+  "enum",
+  "ermittelten",
+  "error",
+  "erstellt",
+  "ex",
+  "expected",
+  "expression",
+  "extension",
+  "extensions",
+  "fallender",
+  "festlegt",
+  "ffff",
+  "fig-p117-1",
+  "fig-p118-1",
+  "fig-p118-2",
+  "fig-p119-1",
+  "fig-p132-1",
+  "fig-p136-1",
+  "folgender",
+  "folgendes",
+  "for",
+  "funktionierte",
+  "gefunden",
+  "geführt",
+  "gekennzeichnete",
+  "generated",
+  "geänderten",
+  "goto",
+  "greedy-Algorithmus",
+  "größtmölichen",
+  "hexeditor",
+  "hoch",
+  "höherwertigste",
+  "if",
+  "implementierungsabhängige",
+  "incomplete",
+  "indirection",
+  "initializing",
+  "inline",
+  "install-extension",
+  "intmax_t",
+  "is",
+  "j",
+  "kürzere",
+  "large",
+  "liest",
+  "linux00",
+  "machen",
+  "max",
+  "may",
+  "missing",
+  "ms-vscode",
+  "multiple",
+  "my_int123",
+  "newline",
+  "normalisierten",
+  "not",
+  "nullterminiert",
+  "octal",
+  "of",
+  "ok",
+  "oktal",
+  "operand",
+  "p3",
+  "p4",
+  "p5",
+  "physische",
+  "plattformabhängig",
+  "pos",
+  "print_hallo",
+  "ptrdiff_t",
+  "scheitern",
+  "sh",
+  "size_t",
+  "spezifizierte",
+  "standard",
+  "static",
+  "static_assert",
+  "steigender",
+  "struct",
+  "supported",
+  "swoth",
+  "term",
+  "terminating",
+  "thread_local",
+  "too",
+  "typedef",
+  "typeof",
+  "typeof_unqual",
+  "uint16_t",
+  "uintmax_t",
+  "unbekannten",
+  "unbekannter_typ",
+  "undeclared",
+  "union",
+  "unmittelbaren",
+  "use",
+  "verdoppeln",
+  "verständlich",
+  "verzichten",
+  "vorzeichenarten",
+  "vorzeichenbehafter",
+  "vorzeichenbehafteter",
+  "warning",
+  "wegoptimiert",
+  "while",
+  "with",
+  "wortweise",
+  "x61bc",
+  "xyz",
+  "zugewiesene",
+  "zusammenfassen",
+  "zusammengesetzter",
+  "Überlauf",
+  "äöüß"
+ ]
+}
