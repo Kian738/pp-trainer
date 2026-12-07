@@ -1866,7 +1866,7 @@
   "Verknüpfung",
   "Wagenrücklauf",
   "Wide",
-  "Wincompatible-pointer-types-discards",
+  "Wincompatible-pointer-types-discards-qualifiers",
   "Winvalid-pp-token",
   "Wvoid-ptr-dereference",
   "XYZ",
