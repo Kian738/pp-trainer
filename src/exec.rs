@@ -282,16 +282,22 @@ mod tests {
         PathBuf::from("/pp/04.06i_integer_promotion/p.c")
     }
 
+    /// A build folder the test may create (a root path like `/b` is not writable on Linux).
+    fn build_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("pp-exec-build-{name}-{}", std::process::id()))
+    }
+
     #[test]
     fn builds_outside_the_repo_and_runs_in_the_folder() {
         let tc = FakeToolchain::default();
         *tc.run.lock().unwrap() = Some(Ok(Ran { stdout: "a: 127\n".into(), code: Some(0), ..Ran::default() }));
-        let o = execute(&tc, &src(), Path::new("/home/build"));
+        let build = build_dir("outside");
+        let o = execute(&tc, &src(), &build);
         assert!(o.compiled());
         assert_eq!(o.run.unwrap().stdout, "a: 127\n");
         let calls = tc.calls.lock().unwrap();
         assert!(calls[0].contains("0406i_integer_promotion-p-"), "{}", calls[0]);
-        assert!(calls[0].replace('\\', "/").contains("/home/build/"));
+        assert!(calls[0].contains(&*build.to_string_lossy()), "{}", calls[0]);
         assert!(calls[1].replace('\\', "/").ends_with("in /pp/04.06i_integer_promotion"));
     }
 
@@ -300,7 +306,7 @@ mod tests {
         let tc = FakeToolchain::default();
         *tc.compile.lock().unwrap() =
             Some(Ok(Compiled { ok: false, stderr: "p.c:8:9: error: 'a' undeclared\n".into() }));
-        let o = execute(&tc, &src(), Path::new("/b"));
+        let o = execute(&tc, &src(), &build_dir("error"));
         assert!(!o.compiled());
         assert_eq!(o.diags.len(), 1);
         assert_eq!(o.raw_error, None);
@@ -312,7 +318,7 @@ mod tests {
         let tc = FakeToolchain::default();
         *tc.compile.lock().unwrap() =
             Some(Ok(Compiled { ok: false, stderr: "undefined reference to `WinMain'\ncollect2.exe: error: ld returned 1\n".into() }));
-        let o = execute(&tc, &src(), Path::new("/b"));
+        let o = execute(&tc, &src(), &build_dir("linker"));
         assert!(o.raw_error.unwrap().contains("WinMain"));
     }
 
@@ -320,10 +326,11 @@ mod tests {
     fn missing_gcc_is_named() {
         let tc = FakeToolchain::default();
         *tc.compile.lock().unwrap() = Some(Err(io::Error::from(io::ErrorKind::NotFound)));
-        assert_eq!(execute(&tc, &src(), Path::new("/b")).problem.as_deref(), Some(NO_COMPILER));
+        assert_eq!(execute(&tc, &src(), &build_dir("nogcc")).problem.as_deref(), Some(NO_COMPILER));
     }
 
     /// Regression: the real run failed on every example with `\\?\F:…: No such file`.
+    #[cfg(windows)]
     #[test]
     fn verbatim_paths_become_plain_for_gcc() {
         assert_eq!(plain(Path::new(r"\\?\F:\pp\04.05a_main\p.c")), PathBuf::from(r"F:\pp\04.05a_main\p.c"));
@@ -393,7 +400,7 @@ mod tests {
         let tc = FakeToolchain { write_exe: true, ..Default::default() };
         execute(&tc, &src, &build);
         for e in std::fs::read_dir(&build).unwrap().flatten() {
-            if e.path().extension().is_some_and(|x| x == "exe") {
+            if crate::build::is_exe(&e.path()) {
                 std::fs::remove_file(e.path()).unwrap();
             }
         }
