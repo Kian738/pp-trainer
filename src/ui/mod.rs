@@ -3,6 +3,7 @@
 pub mod blocks;
 mod code;
 mod inline;
+mod kinds;
 mod list;
 mod measure;
 mod menu;

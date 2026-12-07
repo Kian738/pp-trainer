@@ -122,7 +122,8 @@ impl App {
 
     /// The line of the first compiler error of the shown result, when it did not compile.
     pub fn first_error_line(&self) -> Option<usize> {
-        if self.phase != Phase::Result {
+        // A build that must fail (05.04g): the error is the answer, not a place to go.
+        if self.phase != Phase::Result || self.kind() == crate::kind::Kind::CompileError {
             return None;
         }
         crate::ui::result::first_error(&self.result()?.outcome).map(|d| d.line)
@@ -180,6 +181,7 @@ impl App {
             }
             Phase::Predict => match key {
                 Key::Enter if self.enter_edits() => return self.edit(),
+                Key::Enter if self.kind() == crate::kind::Kind::Chain => return self.run_chain(),
                 Key::Enter => return self.run(false),
                 // A write task whose file is already complete (or that he wants to try as it
                 // is) runs without a save: → is "go on" everywhere.

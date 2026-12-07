@@ -40,7 +40,7 @@ fn the_list_shows_chapters_names_states_and_modes() {
     let (s, hits) = text(&app, 100, 24);
     assert!(s.contains("Beispiele"), "{s}");
     assert!(s.contains("Kapitel 4") && s.contains("Kapitel 5"), "{s}");
-    assert!(s.contains("04.05d") && s.contains("command chaining") && s.contains("neu") && s.contains("Vorhersagen"), "{s}");
+    assert!(s.contains("04.05d") && s.contains("command chaining") && s.contains("neu") && s.contains("Ausprobieren"), "no script: nothing to predict against: {s}");
     assert!(s.contains("Schreiben"), "the gap example is a write task: {s}");
     assert!(hits.list.width > 0, "the box is known for the wheel");
 }

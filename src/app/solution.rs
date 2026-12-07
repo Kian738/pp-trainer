@@ -50,7 +50,7 @@ impl App {
             || self.variant.as_ref().is_some_and(|v| v.running())
             || self.sol.pending.is_some()
             || finished
-            || !self.is_write()
+            || self.kind() != crate::kind::Kind::Write
             || self.material_reference().is_some()
         {
             return vec![];

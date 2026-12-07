@@ -64,7 +64,7 @@ pub fn closing<'a>(box_width: u16, candidates: &[&'a str]) -> Option<&'a str> {
 /// name are never cut; the state shrinks first, then the title.
 fn columns(width: usize) -> (usize, usize, usize, usize) {
     const NAME: usize = 8;
-    const KIND: usize = 11;
+    const KIND: usize = 12; // "Ausprobieren"
     let avail = width.saturating_sub(4 + NAME + 2 + 2 + 2 + KIND);
     let state = 22.min(avail.saturating_sub(36).max(8)).min(avail);
     let title = avail.saturating_sub(state).min(36);
@@ -116,7 +116,7 @@ mod tests {
     fn the_kind_column_is_whole_at_every_width_the_title_gives_way() {
         for w in 54..=120 {
             let (n, t, st, k) = columns(w);
-            assert_eq!(k, 11);
+            assert_eq!(k, 12);
             assert!(4 + n + 2 + t + 2 + st + 2 + k <= w, "{w}: {n} {t} {st} {k}");
             assert!(t >= 1 && st >= 8, "{w}: {t} {st}");
         }

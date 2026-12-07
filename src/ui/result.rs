@@ -68,8 +68,14 @@ fn write_diff(app: &App, stdout: &str) -> Option<Diff> {
 pub fn lines(app: &App, r: &FileResult, file: &str, width: usize) -> (Vec<Line<'static>>, Vec<(usize, Action)>) {
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut acts: Vec<(usize, Action)> = Vec::new();
+    let kind = app.kind();
+    super::kinds::head(&mut out, app, &kind, r);
     body(&mut out, &mut acts, app, r);
-    script(&mut out, app.content.as_ref(), file, r.outcome.run.as_ref().filter(|_| r.outcome.compiled()).map(|x| x.stdout.as_str()));
+    super::kinds::tail(&mut out, &kind, r);
+    // The script's output per file is no reference for a chain, an exit code or a build error.
+    if app.kind_has_reference() {
+        script(&mut out, app.content.as_ref(), file, r.outcome.run.as_ref().filter(|_| r.outcome.compiled()).map(|x| x.stdout.as_str()));
+    }
     let mut pending = acts.into_iter().peekable();
     let (mut wrapped, mut rows) = (Vec::new(), Vec::new());
     for (i, l) in out.into_iter().enumerate() {
@@ -145,6 +151,7 @@ fn body(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, app: &A
     }
     // Right under the output: the script printed the same. It is about the output, not the prediction.
     if let Some(file) = app.file_name()
+        && app.kind_has_reference()
         && let Some(c) = app.content.as_ref()
         && expected(c, file).is_some_and(|want| normalized(want) == normalized(&run.stdout))
     {

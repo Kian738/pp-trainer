@@ -122,6 +122,7 @@ pub struct App {
     pub task_off: Option<usize>,
     /// Tipp stages revealed for this visit (not saved).
     pub tips_shown: usize,
+    visit: kinds::Visit,
     /// The stage to scroll the task to once the next frame has measured it.
     pub tip_jump: Option<usize>,
     /// The panel already scrolled to the script's explanation after a run of this example.
@@ -245,6 +246,7 @@ impl App {
             scroll: 0,
             task_off: None,
             tips_shown: 0,
+            visit: kinds::Visit::default(),
             tip_jump: None,
             explained: false,
             result_off: 0,
@@ -312,17 +314,24 @@ impl App {
     }
 
     pub fn result(&self) -> Option<&FileResult> {
+        // A chain has one result, once it ended; one program's is never shown as the chain's.
+        if self.visit.chain.is_some() || self.kind() == crate::kind::Kind::Chain {
+            return self.chain_result();
+        }
         self.file_name().and_then(|f| self.results.get(f))
     }
 
     /// He writes code here (gap, `soll:` or a task that asks for code) instead of predicting.
     pub fn is_write(&self) -> bool {
-        write_task::is_write_task(self.course_code.as_deref().unwrap_or(&self.code), self.content.as_ref().map_or("", |c| c.task.as_str()))
+        self.kind().edits()
     }
 
     /// What the output of the current file must be: what the material says, else what the
     /// official solution printed.
     pub fn reference(&self) -> Option<String> {
+        if !self.kind_has_reference() {
+            return None;
+        }
         self.material_reference().or_else(|| self.solution_output().map(str::to_string))
     }
 
@@ -355,6 +364,7 @@ impl App {
         self.pending.clear();
         self.queued = false;
         self.tips_shown = 0;
+        self.visit = kinds::Visit::default();
         self.explained = false;
         self.sol = solution::Solution::default();
         self.error = None;
@@ -398,14 +408,14 @@ impl App {
             .enumerate()
             .map(|(idx, e)| {
                 let code = e.files.first().map(|f| self.src.read(&e.name, f).unwrap_or_default()).unwrap_or_default();
-                let task = self.content_src.get(&e.name).map(|c| c.task).unwrap_or_default();
+                let content = self.content_src.get(&e.name);
                 crate::list::Item {
                     idx,
                     chapter: e.chapter,
                     name: e.label.clone(),
                     label: e.topic.clone(), // number, then the folder's topic
                     state: schedule::state_word(self.state.cards.get(&e.name)).into(),
-                    mode: crate::list::mode_word(crate::write_task::is_write_task(&code, &task)),
+                    mode: crate::kind::kind(&code, e.files.len(), content.as_ref()).badge(),
                 }
             })
             .collect();
@@ -417,6 +427,7 @@ impl App {
     pub fn take_effects(&mut self) -> Vec<Effect> {
         let mut fx = self.take_prebuilds();
         fx.extend(self.solution_run());
+        fx.extend(self.chain_next());
         if self.auto_edit && self.code_probe.is_some() {
             self.auto_edit = false;
             if self.code_probe == Some(true)
@@ -503,6 +514,7 @@ mod divider;
 mod key;
 pub use key::Key;
 mod keys;
+mod kinds;
 mod metrics;
 pub use metrics::Metrics;
 pub mod variant;
@@ -541,3 +553,5 @@ mod tests_reader_keys;
 mod tests_read_mark;
 #[cfg(test)]
 mod tests_solution;
+#[cfg(test)]
+mod tests_kinds;

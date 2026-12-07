@@ -19,6 +19,7 @@ pub mod highlight;
 pub mod import;
 pub mod input;
 pub mod keys;
+pub mod kind;
 pub mod list;
 pub mod markup;
 pub mod order;

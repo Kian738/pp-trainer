@@ -33,12 +33,18 @@ impl App {
             Some(r) if !done.prediction.is_empty() => Some(compare(&done.prediction, &r.stdout)),
             _ => None,
         };
-        let shown = self.file_name() == Some(job.file.as_str());
+        self.note_exit(&outcome);
+        let chain = self.kind() == crate::kind::Kind::Chain;
+        let mut shown = self.file_name() == Some(job.file.as_str());
         self.results.insert(
             job.file.clone(),
             FileResult { outcome, prediction: done.prediction, comparison, from_save: done.from_save },
         );
         self.marker.runs += 1;
+        // A chain shows its result once it ended, whichever program ended it.
+        if chain {
+            shown = self.chain_settle();
+        }
         if shown {
             self.result_off = 0;
             if self.phase != Phase::Done && !self.pending.iter().any(|p| p.job.file == job.file) {
@@ -67,6 +73,9 @@ impl App {
     pub fn suggested(&self) -> Mark {
         if let Some(own) = self.own_grade() {
             return own;
+        }
+        if let Some(mark) = self.kind_suggested() {
+            return mark;
         }
         if self.is_write() {
             return self.write_suggested();
@@ -103,6 +112,10 @@ impl App {
     /// "weiter": the next file that has not run yet, else the example is recorded and the next
     /// one comes.
     pub fn weiter(&mut self) {
+        // A chain ran what `&&` runs: the programs after the one that failed never run.
+        if self.chain_result().is_some() {
+            return self.advance();
+        }
         match self.next_unrun() {
             Some(f) => self.select_file(f),
             None => self.advance(),

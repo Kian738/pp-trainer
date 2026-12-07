@@ -6,30 +6,65 @@ use crate::catalog;
 
 /// Phrases that ask for code. Matched in lower case against the task's last paragraph only:
 /// the chapter intros above it contain such words too.
-const ASKS_FOR_CODE: &[&str] = &["geben sie den code", "schreiben sie", "ergänzen sie", "implementieren sie", "programmieren sie", "erstellen sie"];
+const ASKS_FOR_CODE: &[&str] = &[
+    "geben sie den code",
+    "geben sie in zeile",
+    "schreiben sie",
+    "ergänzen sie",
+    "implementieren sie",
+    "programmieren sie",
+    "erstellen sie",
+    "ändern sie",
+    "beenden sie",
+    "kommentieren sie",
+    "fügen sie",
+    "vervollständigen sie",
+    "erweitern sie",
+    "passen sie",
+    "deklarieren sie",
+    "definieren sie",
+    "verwenden sie",
+    "wandeln sie",
+];
 
 /// True when the example asks him to write code rather than to predict its output.
 pub fn is_write_task(code: &str, task: &str) -> bool {
     catalog::is_gap(code) || soll_line(code).is_some() || asks_for_code(last_paragraph(task))
 }
 
-/// The last paragraph of `task` (paragraphs are separated by blank lines), trimmed.
+/// The last paragraph of `task` (paragraphs are separated by blank lines), trimmed. Directive
+/// paragraphs (`@page 83`, `@fig …`) are not text: the one above them counts.
 pub fn last_paragraph(task: &str) -> &str {
-    let text = task.trim_end();
-    let mut start = 0;
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        if line.trim().is_empty() {
-            start = offset + line.len();
+    let mut text = task.trim_end();
+    loop {
+        let mut start = 0;
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            if line.trim().is_empty() {
+                start = offset + line.len();
+            }
+            offset += line.len();
         }
-        offset += line.len();
+        let para = text[start..].trim();
+        if para.is_empty() || !para.lines().all(|l| l.trim_start().starts_with('@')) || start == 0 {
+            return para;
+        }
+        text = text[..start].trim_end();
     }
-    text[start..].trim()
 }
 
-fn asks_for_code(paragraph: &str) -> bool {
+pub(crate) fn asks_for_code(paragraph: &str) -> bool {
     let lower = paragraph.to_lowercase();
-    ASKS_FOR_CODE.iter().any(|p| lower.contains(p))
+    ASKS_FOR_CODE.iter().any(|p| lower.contains(p)) || prints_something(&lower)
+}
+
+/// "Geben Sie die Zahl 123 hexadezimal aus": a sentence that starts with "geben sie" and ends
+/// with "aus" asks for a `printf`.
+fn prints_something(lower: &str) -> bool {
+    lower.split(['.', '?', '!', ':']).any(|s| {
+        let s = s.trim();
+        s.contains("geben sie") && s.split_whitespace().last() == Some("aus")
+    })
 }
 
 /// The text after `soll:` in a comment, for every line that has one (not empty).
@@ -111,6 +146,28 @@ mod tests {
         assert_eq!(last_paragraph("a\n \nb \n"), "b");
         assert_eq!(last_paragraph("nur einer"), "nur einer");
         assert_eq!(last_paragraph(""), "");
+        // 04.05a: the page marker below the task is not the task.
+        assert_eq!(last_paragraph("Intro\n\nb) Erstellen Sie nun eine main-Funktion.\n\n@page 83"), "b) Erstellen Sie nun eine main-Funktion.");
+        assert_eq!(last_paragraph("@page 1"), "@page 1");
+    }
+
+    #[test]
+    fn new_phrasings_ask_for_code() {
+        let code = "int main(){return 0;}";
+        for task in [
+            "a) Geben Sie in Zeile 8 die korrekte Längenangabe an.",                     // 04.06l
+            "b) Geben Sie die Datenwortbreite sowie den Wert der Variable a wie nachfolgend angegeben aus.", // 04.06m
+            "c) Geben Sie die Zahl 123 hexadezimal mit führemdem “0x” aus.",            // 04.06u
+            "a) Kommentieren Sie dann die Zeilen 5 - 8 aus.",                            // 04.08a
+            "a) Verändern Sie nachfolgend abgebildeten Code so, dass Sie a und b umwandeln.", // 05.07e
+            "a) Beenden Sie das nachfolgende Programm mit dem Rückgabewert 0.",          // 04.05b
+            "Vervollständigen Sie den Code.",
+            "b) Fügen Sie nun die ermittelte Deklaration ein.",
+        ] {
+            assert!(is_write_task(code, task), "{task}");
+        }
+        assert!(!is_write_task(code, "Was gibt das Programm aus?"), "a question is not an order");
+        assert!(!is_write_task(code, "Übersetzen Sie den nachfolgenden Code und führen Sie ihn aus."));
     }
 
     #[test]

@@ -33,10 +33,6 @@ pub struct Overlay {
     pub view: Cell<usize>,
 }
 
-pub fn mode_word(write: bool) -> &'static str {
-    if write { "Schreiben" } else { "Vorhersagen" }
-}
-
 impl Overlay {
     /// Rows grouped by chapter; the cursor starts on `current` (or the first example).
     pub fn new(items: Vec<Item>, current: usize) -> Self {
@@ -131,7 +127,7 @@ mod tests {
     use super::*;
 
     fn item(idx: usize, chapter: u32, name: &str) -> Item {
-        Item { idx, chapter, name: name.into(), label: "x".into(), state: "neu".into(), mode: "Vorhersagen" }
+        Item { idx, chapter, name: name.into(), label: "x".into(), state: "neu".into(), mode: "Vorhersage" }
     }
 
     fn sample() -> Overlay {
@@ -195,11 +191,5 @@ mod tests {
         o.edge(true);
         let top = o.scroll_to_cursor(5);
         assert!(o.cursor >= top && o.cursor < top + 5, "top {top} cursor {}", o.cursor);
-    }
-
-    #[test]
-    fn mode_words() {
-        assert_eq!(mode_word(true), "Schreiben");
-        assert_eq!(mode_word(false), "Vorhersagen");
     }
 }

@@ -62,7 +62,12 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) -> Dr
     if write {
         fixed.push((write_line(app), 0));
     } else {
-        fixed.push((Line::from(vec![Span::styled("Vorhersagen", bold().fg(ACCENT)), Span::styled(" · Was gibt es aus?", bold())]), 2));
+        let ask = match app.kind() {
+            crate::kind::Kind::Chain => format!(" · Was gibt {} aus?", app.chain_line()),
+            crate::kind::Kind::CompileError => " · Was meldet der Compiler?".to_string(),
+            _ => " · Was gibt es aus?".to_string(),
+        };
+        fixed.push((Line::from(vec![Span::styled("Vorhersagen", bold().fg(ACCENT)), Span::styled(ask, bold())]), 2));
     }
     fixed.push((Line::default(), 3));
     let mut cursor_x = None;
