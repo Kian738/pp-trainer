@@ -87,7 +87,7 @@ fn pdfs_without_an_importer_say_why() {
     let pdfs = pdf_dir("noimp");
     let mut st = Start::new(PathBuf::from("/default"), None, Script::NoImporter);
     assert_eq!(st.dropped(&pdfs.display().to_string()), Step::Stay);
-    assert!(st.note.as_deref().unwrap().contains("pp-import"));
+    assert!(st.note.as_deref().unwrap().contains("PDF-Import ist nicht installiert"));
 }
 
 #[test]

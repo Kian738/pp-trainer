@@ -36,7 +36,7 @@ fn course_row(st: &Start) -> Line<'_> {
 fn script_row(st: &Start) -> Line<'_> {
     let name = "Skript";
     match &st.script {
-        Script::NoImporter => row("○", dim(), name, "kommt mit dem Kurs aus Moodle (pp-import fehlt)".into()),
+        Script::NoImporter => row("○", dim(), name, "PDF-Import nicht installiert · üben geht auch ohne".into()),
         Script::Missing => row("○", dim(), name, "Ordner mit den Skript-PDFs hineinziehen (optional)".into()),
         Script::Present => row("✓", green(), name, "vorhanden".into()),
         Script::Importing => row("…", Style::default().fg(ACCENT), name, "wird aus den PDFs gebaut, etwa 2 min …".into()),
@@ -76,12 +76,26 @@ pub fn draw(f: &mut Frame, st: &Start) {
         lines.push(Line::from(Span::styled(format!("  {note}"), red())));
     }
     lines.push(Line::default());
-    let enter = match &st.course {
-        Course::Missing => "klonen",
-        Course::Failed(_) => "nochmal",
-        _ => "los",
+    // With a path typed, Enter takes that path: it says so, and only when the path is usable.
+    let enter = if st.typed.is_empty() {
+        Some(match &st.course {
+            Course::Missing => "klonen",
+            Course::Failed(_) => "nochmal",
+            _ => "los",
+        })
+    } else {
+        match classify(&path_of(&st.typed)) {
+            Kind::Course | Kind::Pdfs(_) => Some("übernehmen"),
+            Kind::Other | Kind::NoDir => None,
+        }
     };
-    let mut hints = vec![Span::styled("  Enter", key), Span::raw(format!(" {enter}   ")), Span::styled("Ordner ziehen", key), Span::raw(" oder Pfad tippen   ")];
+    let mut hints = Vec::new();
+    if let Some(enter) = enter {
+        hints.extend([Span::styled("  Enter", key), Span::raw(format!(" {enter}   "))]);
+    } else {
+        hints.push(Span::raw("  "));
+    }
+    hints.extend([Span::styled("Ordner ziehen", key), Span::raw(" oder Pfad tippen   ")]);
     if !matches!(st.course, Course::Cloning) && st.script != Script::Importing {
         hints.extend([Span::styled("Strg+C", key), Span::raw(" beenden")]);
     }
@@ -136,6 +150,28 @@ mod tests {
     fn a_typed_path_says_what_it_is() {
         let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
         st.typed = "Z:/gibt/es/nicht".into();
-        assert!(text(&st).contains("kein Ordner"));
+        let s = text(&st);
+        assert!(s.contains("kein Ordner"), "{s}");
+        assert!(!s.contains("Enter klonen"), "Enter would not clone with a path typed: {s}");
+    }
+
+    /// Regression (oracle, 07.12.): with a path typed the footer still said `Enter klonen`.
+    #[test]
+    fn a_typed_course_folder_is_taken_with_enter() {
+        let dir = std::env::temp_dir().join(format!("pp-start-ui-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("04.01a_x")).unwrap();
+        std::fs::write(dir.join("04.01a_x").join("p.c"), "int main(void){}").unwrap();
+        let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
+        st.typed = dir.display().to_string();
+        let s = text(&st);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(s.contains("Kursordner · Enter"), "{s}");
+        assert!(s.contains("Enter übernehmen") && !s.contains("Enter klonen"), "{s}");
+    }
+
+    #[test]
+    fn without_the_importer_the_script_row_uses_no_internal_name() {
+        let s = text(&Start::new(PathBuf::from("/d"), None, Script::NoImporter));
+        assert!(s.contains("PDF-Import nicht installiert") && !s.contains("pp-import"), "{s}");
     }
 }

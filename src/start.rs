@@ -198,7 +198,7 @@ impl Start {
                 self.complete().map_or(Step::Stay, Step::Open)
             }
             Kind::Pdfs(_) if self.script == Script::NoImporter => {
-                self.note = Some("pp-import fehlt neben pp.exe".into());
+                self.note = Some("Skript-PDFs erkannt, aber der PDF-Import ist nicht installiert".into());
                 Step::Stay
             }
             Kind::Pdfs(_) if self.script == Script::Importing => Step::Stay,
