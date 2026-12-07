@@ -1,7 +1,8 @@
 name: release
 
 # One button: Actions → release → Run workflow. Tests and clippy must pass on Linux and
-# Windows before anything is built; then the four binaries are built and attached to the
+# Windows before anything is built; then the four binaries (plus `pp-import`, the script
+# import, where PyInstaller can build it natively) are built and attached to the
 # release `v<version>` (version from Cargo.toml). Bump the version in Cargo.toml first:
 # an existing release is never overwritten. Nothing runs on a plain push.
 on:
@@ -57,18 +58,23 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            importer: true
             bin: pp.exe
             archive: zip
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            importer: true
             bin: pp
             archive: tar.gz
           - os: macos-latest
             target: aarch64-apple-darwin
+            importer: true
             bin: pp
             archive: tar.gz
+          # Cross-built on an arm runner: PyInstaller cannot, so this archive has no pp-import.
           - os: macos-latest
             target: x86_64-apple-darwin
+            importer: false
             bin: pp
             archive: tar.gz
     steps:
@@ -85,6 +91,15 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
 
+      - uses: astral-sh/setup-uv@v6
+        if: matrix.importer
+
+      # The Python pipeline frozen as one file; pp finds it next to itself (menu `i`).
+      - name: Build pp-import
+        if: matrix.importer
+        shell: bash
+        run: uv run --no-project --python 3.14 --with-requirements tools/pp-import.requirements.txt pyinstaller --noconfirm --distpath importer tools/pp-import.spec
+
       - name: Package (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
@@ -92,7 +107,8 @@ jobs:
           $name = "pp-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
-          Compress-Archive -Path "dist/${{ matrix.bin }}" -DestinationPath "$name.zip"
+          if (Test-Path importer/pp-import.exe) { Copy-Item importer/pp-import.exe dist/ }
+          Compress-Archive -Path "dist/*" -DestinationPath "$name.zip"
 
       - name: Package (Unix)
         if: matrix.archive == 'tar.gz'
@@ -101,7 +117,8 @@ jobs:
           name="pp-${{ matrix.target }}"
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
-          tar -czf "$name.tar.gz" -C dist "${{ matrix.bin }}"
+          if [ -f importer/pp-import ]; then cp importer/pp-import dist/; fi
+          tar -czf "$name.tar.gz" -C dist $(ls dist)
 
       - uses: actions/upload-artifact@v7
         with:

@@ -16,6 +16,7 @@ pub mod editor;
 pub mod exec;
 pub mod figures;
 pub mod highlight;
+pub mod import;
 pub mod input;
 pub mod keys;
 pub mod list;

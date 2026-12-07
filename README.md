@@ -8,7 +8,8 @@ compiles and runs it, and compares the real output with the prediction.
 
 1. Download the archive for your system from
    [Releases](https://github.com/Kian738/pp-trainer/releases/latest) and put `pp`
-   (`pp.exe` on Windows) somewhere on your `PATH`.
+   (`pp.exe` on Windows) somewhere on your `PATH`, with `pp-import` from the same archive
+   next to it (it builds the task texts from the script PDFs, see *Content*).
 2. pp needs `gcc` and `git`:
    - Windows: [MSYS2](https://www.msys2.org/) (`pacman -S mingw-w64-ucrt-x86_64-gcc`, then add
      `C:\msys64\ucrt64\bin` to `PATH`) and [Git for Windows](https://git-scm.com/download/win).
@@ -128,7 +129,20 @@ they are kept out of git (`/content` is in `.gitignore`). One file per example,
 `figures`, `solution`, `answer`; every field is optional, see `docs/content-format.md`), plus the figure PNGs next to it. pp looks in
 `%USERPROFILE%\.pp-trainer\content` first, then in `content/` of the repo. An example without
 content shows a note that the task is in the PP script on Moodle. The content is not part of
-this repository. The menu's `b` opens the example's figure in the default image viewer.
+this repository.
+
+To get it: download the PP script from Moodle, Angabe and Lösung (file names as Moodle gives
+them, with `Angabe` or `Lösung` and the page range), into Downloads. Then Esc → `i` Skript
+importieren: `pp-import`, next to `pp`, reads the PDFs (Downloads, Desktop, Documents and
+their direct subfolders) and writes the content folder (`PP_CONTENT`, else
+`%USERPROFILE%\.pp-trainer\content`) in about two minutes; the header says when it is done,
+and the task texts appear without a restart. Nothing is changed when a task is not found.
+
+Maintainers: `pp-import` is `tools/pp_import.py` (the same `extract.py` and `solutions.py`),
+frozen with `tools/pp-import.spec` (pinned in `tools/pp-import.requirements.txt`; only
+PyMuPDF 2.2 with its layout model gives the exact output). It fills `tools/skeleton.json`,
+which `tools/skeleton.py` writes from a known-good content folder; rerun it when chapters are
+added. The menu's `b` opens the example's figure in the default image viewer.
 
 ## Development
 

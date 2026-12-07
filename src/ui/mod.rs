@@ -358,6 +358,23 @@ fn title_line(app: &App) -> (Line<'static>, Vec<Region>) {
 /// Quiet while nothing is wrong: "neue Beispiele" until a click (or the menu) pulls them;
 /// a refused pull in yellow.
 fn repo_spans(app: &App) -> Vec<(Span<'static>, Option<Key>)> {
+    let mut v = import_spans(app);
+    v.extend(course_spans(app));
+    v
+}
+
+/// The script import (menu `i`): running, then its answer for the visit it arrived in.
+fn import_spans(app: &App) -> Vec<(Span<'static>, Option<Key>)> {
+    let span = match (&app.import.answer, app.import.running) {
+        (_, true) => Span::styled("   Skript wird importiert (etwa 2 min)", dim()),
+        (Some(Ok(m)), _) => Span::styled(format!("   {m}"), Style::default().fg(Color::Green)),
+        (Some(Err(m)), _) => Span::styled(format!("   {m}"), Style::default().fg(Color::Yellow)),
+        (None, false) => return vec![],
+    };
+    vec![(span, None)]
+}
+
+fn course_spans(app: &App) -> Vec<(Span<'static>, Option<Key>)> {
     if let Some(m) = &app.repo.message {
         vec![(Span::styled(format!("   {m}"), Style::default().fg(Color::Yellow)), None)]
     } else if let Some(done) = &app.repo.done {

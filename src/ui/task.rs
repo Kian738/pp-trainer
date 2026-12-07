@@ -103,6 +103,9 @@ const NO_TEXT: &str = "Zu dieser Aufgabe steht noch kein Text im Skript.";
 /// Shown when no script is loaded at all, so the empty panel is not taken for a bug.
 pub const NO_SCRIPT: &str = "Kein Skript geladen – die Aufgabenstellung steht im PP-Skript auf Moodle.";
 
+/// After [`NO_SCRIPT`] when `pp-import` is there: the way to load it.
+pub const IMPORT_HINT: &str = "Esc, dann i: Skript aus den PDFs in Downloads importieren.";
+
 /// Source, task and figures. `panel_h` is the height of the whole right panel, not of the part
 /// the task scrolls in: a figure is fitted to the panel and scrolled into view.
 pub fn build(app: &App, width: usize, panel_h: usize) -> Rc<Task> {
@@ -124,7 +127,7 @@ thread_local! {
 /// Everything `build_fresh` reads, hashed.
 fn build_key(app: &App, width: usize, panel_h: usize) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (width, panel_h, app.graphics, app.cell, app.is_write(), app.script.is_some()).hash(&mut h);
+    (width, panel_h, app.graphics, app.cell, app.is_write(), app.script.is_some(), app.import.available, app.import.running).hash(&mut h);
     (&app.content_error, app.figure_dir(), app.tips_revealed(), app.tip_row()).hash(&mut h);
     if let Some(c) = &app.content {
         (&c.task, c.page, &c.section, c.before.as_ref().map(|b| (&b.from, &b.to, b.line))).hash(&mut h);
@@ -141,10 +144,12 @@ fn build_fresh(app: &App, width: usize, panel_h: usize) -> Task {
         let note = match &app.content_error {
             Some(file) => Some(format!("Inhalt fehlerhaft: {file}")),
             None if gap => Some(NO_TEXT.to_string()),
+            None if app.script.is_none() && app.import.available && !app.import.running => Some(format!("{NO_SCRIPT}
+{IMPORT_HINT}")),
             None => app.script.is_none().then(|| NO_SCRIPT.to_string()),
         };
         if let Some(note) = note {
-            t.lines.push(Line::from(Span::styled(note, dim())));
+            t.lines.extend(note.lines().map(|l| Line::from(Span::styled(l.to_string(), dim()))));
             t.lines.push(Line::default());
             t.text_len = t.lines.len();
             t.meta.resize(t.lines.len(), Meta::default());

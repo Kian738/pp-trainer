@@ -14,70 +14,6 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// Keys after the terminal layer mapped them (see `main.rs`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Key {
-    Char(char),
-    Enter,
-    Backspace,
-    /// Ctrl+Backspace or Ctrl+W.
-    DeleteWord,
-    Delete,
-    Left,
-    Right,
-    WordLeft,
-    WordRight,
-    Home,
-    End,
-    /// Scroll the right panel by a line (↑ ↓, wheel over the panel).
-    Up,
-    Down,
-    /// Scroll the right panel by a page (Shift+↑ ↓).
-    PanelPageUp,
-    PanelPageDown,
-    /// Scroll the code (Alt+↑ ↓, wheel over the code).
-    CodeUp,
-    CodeDown,
-    /// Scroll the task in the result phase, when the output pane has the arrow keys (the wheel
-    /// over the task panel).
-    TaskUp,
-    TaskDown,
-    /// Previous and next example.
-    PageUp,
-    PageDown,
-    Tab,
-    BackTab,
-    /// Ctrl+U.
-    ClearLine,
-    /// Ctrl+L (or `l` in the menu): the list of all examples.
-    List,
-    /// Menu `h` or a click on the header notice: pull the new examples of the course repository.
-    Pull,
-    /// Menu `e` or a click on the path: open the file in the editor.
-    Open,
-    /// Ctrl+R: a write task back to the course version ("von vorn").
-    Restart,
-    /// Ctrl+Z: take back the last "von vorn".
-    Undo,
-    /// Menu `a`: jump to the next figure of the task.
-    Figure,
-    /// Menu `b`: open the current figure in full size.
-    OpenFigure,
-    /// Menu `t` or a click on `Tipp n von m ›`: the next stage of the Tipp (write tasks).
-    Tip,
-    /// Menu `s`: read the script full screen.
-    Script,
-    /// Shift+Enter: the previous match in the reader's search (Enter elsewhere).
-    ShiftEnter,
-    /// One row up or down in the reader (the wheel).
-    ScrollUp,
-    ScrollDown,
-    /// Esc: closes the list or the menu, or opens the menu.
-    Menu,
-    /// Ctrl+C (and the menu's `q`): quit at once.
-    Quit,
-}
-
 /// What the pointer is on: a button (acts like its key), a row of the open list, or nothing of
 /// the trainer's while the menu or the list is open (a click there closes it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +36,8 @@ pub enum Hover {
 /// Work for the shell around the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
+    /// Run `pp-import` in the background (menu `i`).
+    Import,
     Run(Job),
     /// Compile in the background, never run: the file is on screen or next.
     Prebuild(Job),
@@ -256,6 +194,8 @@ pub struct App {
     pub still: bool,
     /// What the course repository says: new examples, a refused pull.
     pub repo: crate::course::Repo,
+    /// The script import (menu `i`): offered, running, its last answer.
+    pub import: crate::import::Import,
     /// `script.md`, parsed once (the reader and the `davor im Skript` line exist only with it).
     pub script: Option<crate::reader::Script>,
     /// The full-screen script reader while it is open.
@@ -343,6 +283,7 @@ impl App {
             blink: true,
             still: false,
             repo: crate::course::Repo::default(),
+            import: crate::import::Import::default(),
             script,
             reader: None,
             clipboard: Box::new(crate::clipboard::NoClipboard),
@@ -425,6 +366,7 @@ impl App {
         self.load_content();
         self.restored = None;
         self.repo.done = None;
+        self.import.answer = None;
         self.restore_check = true;
         self.restore_place(&name);
         self.state.current = Some(name);
@@ -558,6 +500,8 @@ impl App {
 }
 
 mod divider;
+mod key;
+pub use key::Key;
 mod keys;
 mod metrics;
 pub use metrics::Metrics;
@@ -571,6 +515,7 @@ mod pointer;
 mod read_mark;
 mod reader;
 mod restart;
+mod script_import;
 mod run;
 mod solution;
 mod tip;

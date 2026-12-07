@@ -836,6 +836,7 @@ def main():
     ap.add_argument("--show-missing", action="store_true")
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--kind", default="Angabe", help='"Angabe" or "Lösung": which PDFs of --pdfs to read')
+    ap.add_argument("--vocab", help="file of extra words for hyphen joining, one per line (pp_import.py)")
     a = ap.parse_args()
     content = os.path.abspath(a.content)
     report = {"margin_other": [], "stray_fig": {}, "dropped_figs": [], "render": [], "crosspage": [], "label_dup": [],
@@ -870,6 +871,9 @@ def main():
     old_texts = []
     for e in examples.values():
         old_texts += [e["data"].get("task", ""), e["data"].get("explain", "")]
+    if a.vocab:
+        with open(a.vocab, encoding="utf-8") as fh:
+            old_texts += fh.read().split("\n")
     voc = build_vocab(pages, old_texts)
     blocks = assemble(pages, voc, report)
     # resolve label typos in the script: a key on several boxes keeps the box on the JSON page;

@@ -45,6 +45,9 @@ impl App {
             (n, _) => Some(format!("{n} neue")),
         };
         add('h', "Neue Beispiele holen", Key::Pull, news);
+        if self.import.available {
+            add('i', "Skript importieren", Key::Import, self.import.running.then(|| "läuft".to_string()));
+        }
         if self.restart_offered() {
             add('r', "Von vorn", Key::Restart, None);
         }

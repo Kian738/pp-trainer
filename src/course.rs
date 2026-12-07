@@ -339,6 +339,8 @@ pub struct Repo {
 pub enum RepoMsg {
     News(Option<u32>),
     Pulled(Result<PullReport, String>),
+    /// `pp-import` finished: its last line, as a success or a failure.
+    Imported(Result<String, String>),
 }
 
 #[cfg(test)]

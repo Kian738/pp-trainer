@@ -58,6 +58,8 @@ fn run() -> Result<(), String> {
     };
     let dirs = cli::content_dirs(std::env::var_os("PP_CONTENT").map(PathBuf::from), &home);
     let env = Env::from_process();
+    let importer = pp::import::find(std::env::current_exe().ok().as_deref(), std::env::var_os("PATH").as_deref());
+    let import_to = pp::import::target(&dirs);
     let mut app = App::new(
         Box::new(FsSource::new(&root)),
         Box::new(FsContent { dirs }),
@@ -68,6 +70,7 @@ fn run() -> Result<(), String> {
     .map_err(|e| format!("{}: {e}", root.display()))?;
     app.state.root = Some(root.clone());
     app.set_vscode(env.in_vscode());
+    app.set_importer(importer.is_some() && import_to.is_some());
     app.set_clipboard(Box::new(pp::clipboard::SystemClipboard));
     let term_name = std::env::var("TERM").ok();
     app.still = ui::still(std::env::var_os("NO_COLOR").is_some(), term_name.as_deref(), std::env::var_os("PP_REDUCED_MOTION").is_some());
@@ -91,7 +94,8 @@ fn run() -> Result<(), String> {
     let detect = asked.elapsed();
     app.graphics = gallery.active();
     app.cell = gallery.cell();
-    let result = event_loop(&mut term, &mut app, &mut gallery, &env, &repo, &mut pool, &ev_rx);
+    let jobs = Jobs { repo, import: importer.zip(import_to) };
+    let result = event_loop(&mut term, &mut app, &mut gallery, &env, &jobs, &mut pool, &ev_rx);
     if mouse {
         let _ = execute!(std::io::stdout(), DisableMouseCapture);
     }
@@ -129,6 +133,13 @@ impl RepoJobs {
             let _ = tx.send(course::RepoMsg::Pulled(course::pull_report(&course::SystemGit, &dir)));
         });
     }
+}
+
+/// The background work the menu starts: git in the course folder, the script import
+/// (`pp-import` and the folder it writes, when it was found).
+struct Jobs {
+    repo: RepoJobs,
+    import: Option<(PathBuf, PathBuf)>,
 }
 
 /// The two background threads. If one dies (a panic in gcc handling, say) it is started again
@@ -216,11 +227,12 @@ fn event_loop(
     app: &mut App,
     gallery: &mut Gallery,
     env: &Env,
-    repo: &RepoJobs,
+    jobs: &Jobs,
     pool: &mut Pool,
     fs_events: &Receiver<notify::Event>,
 ) -> Result<(), String> {
     let err = |e: std::io::Error| e.to_string();
+    let repo = &jobs.repo;
     let root: &Path = &repo.root;
     let mut hits = ui::Hits::default();
     let mut batch: Vec<notify::Event> = Vec::new();
@@ -392,6 +404,11 @@ fn event_loop(
                 Effect::Edit { path, line } => editor::open_file(root, &path, line),
                 Effect::Open(path) => editor::open_external(&path),
                 Effect::Pull => repo.pull(),
+                Effect::Import => {
+                    if let Some((exe, out)) = &jobs.import {
+                        pp::import::spawn(exe.clone(), out.clone(), None, repo.tx.clone());
+                    }
+                }
                 // Local file work: done here, the answer goes back to the app.
                 Effect::Restore { path, example } => {
                     let res = restore::restore(&course::SystemGit, root, &path, &state::home(), &example, unix_now());

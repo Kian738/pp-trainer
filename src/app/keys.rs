@@ -41,6 +41,7 @@ impl App {
             Key::Menu => self.menu = true,
             Key::List if !self.examples.is_empty() => self.open_list(),
             Key::Pull => return vec![Effect::Pull],
+            Key::Import => return self.start_import(),
             Key::Script if self.script.is_some() => self.open_reader(None),
             Key::Tip if self.tip_available() => self.on_tip(),
             Key::Restart if self.restart_offered() => return self.restart(),

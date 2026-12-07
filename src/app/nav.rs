@@ -30,6 +30,7 @@ impl App {
                 self.repo.done = Some(report.message());
             }
             RepoMsg::Pulled(Err(m)) => self.repo.message = Some(m),
+            RepoMsg::Imported(res) => self.on_imported(res),
         }
     }
 

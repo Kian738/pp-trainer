@@ -1,0 +1,16 @@
+# Build environment of pp-import (tools/pp_import.py frozen with tools/pp-import.spec).
+# Pinned: other PyMuPDF/MuPDF versions extract the script differently (tables, colours, joins).
+pymupdf==2.2
+pymupdf_layout==2.2
+pymupdf4llm==2.2
+onnxruntime==1.32.0
+numpy==2.5.5
+networkx==3.7
+PyYAML==6.0.4
+psutil==7.2.2
+tabulate==0.10.0
+flatbuffers==25.12.19
+protobuf==7.36.2
+packaging==26.4
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10

@@ -500,6 +500,20 @@ fn without_any_script_the_panel_says_where_the_task_is() {
 }
 
 #[test]
+fn without_a_script_the_panel_names_the_import_when_there_is_one() {
+    let mut a = app_with(MemContent::default());
+    let (s, _) = render(&a, 120, 24);
+    assert!(!s.contains("importieren"), "no importer, no promise: {s}");
+    a.set_importer(true);
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Kein Skript geladen", "Esc, dann i"]);
+    a.on_key(Key::Import);
+    let (s, _) = render(&a, 120, 24);
+    wants(&s, &["Skript wird importiert"]);
+    assert!(!s.contains("Esc, dann i"), "while it runs the hint is the header: {s}");
+}
+
+#[test]
 fn an_example_without_script_text_says_so() {
     // User report: "bei Kapitel 5 und 6 fehlen fast alle Aufgabenstellungen"; a blank panel looked like a bug.
     let m = MemContent::default();
