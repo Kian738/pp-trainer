@@ -9,7 +9,7 @@
 
 use crate::app::Key;
 use crate::catalog::FsSource;
-use crate::course::{self, SystemGit};
+use crate::course;
 use crate::keys;
 use crate::ui;
 use ratatui::crossterm::event::{self, Event};
@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 const BURST_GAP: Duration = Duration::from_millis(40);
 /// Quiet time after a burst before it is taken.
 const SETTLE: Duration = Duration::from_millis(150);
+/// A drop is a whole path; a burst shorter than this is him typing ("/" alone is the root on a
+/// Mac, which was taken as a dropped folder: user report, he had to type a blank first).
+const BURST_MIN: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Course {
@@ -177,7 +180,7 @@ impl Start {
     /// Time passed: a drop that has gone quiet is taken.
     pub fn tick(&mut self, now: Instant) -> Step {
         let quiet = self.last.is_some_and(|t| now.duration_since(t) >= SETTLE);
-        if !(self.burst && quiet && !self.typed.is_empty()) || classify(&path_of(&self.typed)) == Kind::NoDir {
+        if !(self.burst && quiet && self.typed.chars().count() >= BURST_MIN) || classify(&path_of(&self.typed)) == Kind::NoDir {
             return Step::Stay;
         }
         let text = std::mem::take(&mut self.typed);
@@ -198,7 +201,7 @@ impl Start {
                 self.complete().map_or(Step::Stay, Step::Open)
             }
             Kind::Pdfs(_) if self.script == Script::NoImporter => {
-                self.note = Some("Skript-PDFs erkannt, aber der PDF-Import ist nicht installiert".into());
+                self.note = Some("Skript-PDFs erkannt, aber der PDF-Import fehlt (eigener Download, neben pp legen)".into());
                 Step::Stay
             }
             Kind::Pdfs(_) if self.script == Script::Importing => Step::Stay,
@@ -242,14 +245,44 @@ pub type Importer = Option<(PathBuf, PathBuf)>;
 
 /// Shows the setup until the trainer can open (its course folder is returned) or he quits.
 pub fn setup_screen(st: Start, importer: Importer) -> io::Result<Option<PathBuf>> {
-    let mut term = ratatui::init();
+    let mut term = init();
     let result = screen_loop(&mut term, st, importer);
-    ratatui::restore();
+    restore();
     result
 }
 
+/// The screen, with bracketed paste: a folder dropped onto a Mac or Linux terminal arrives as one
+/// paste. (Windows Terminal sends typed characters; the burst catches those.)
+fn init() -> ratatui::DefaultTerminal {
+    let term = ratatui::init();
+    let _ = ratatui::crossterm::execute!(io::stdout(), ratatui::crossterm::event::EnableBracketedPaste);
+    term
+}
+
+fn restore() {
+    let _ = ratatui::crossterm::execute!(io::stdout(), ratatui::crossterm::event::DisableBracketedPaste);
+    ratatui::restore();
+}
+
+/// Clones in the plain terminal, so git can ask for the GitLab login (LRZ asks for user name and
+/// password or token) and the system's credential store (Keychain, Credential Manager) keeps it
+/// for the updates later. In the background, with its prompt off, the clone failed on every
+/// machine without a stored login (user report, macOS).
+fn clone_here(dir: &Path) -> Result<(), String> {
+    println!("
+Kurs klonen nach {}", dir.display());
+    println!("gitlab.lrz.de fragt nach Benutzername und Passwort (oder Access-Token); das System merkt sie sich.
+");
+    let status = std::process::Command::new("git").args(["clone", course::COURSE_URL]).arg(dir).status();
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(_) => Err("Klonen fehlgeschlagen (Anmeldung?) · Enter versucht es nochmal".into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(course::GIT_MISSING.into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 enum Done {
-    Cloned(Result<(), String>),
     Imported(Result<String, String>),
 }
 
@@ -258,10 +291,8 @@ fn screen_loop(term: &mut ratatui::DefaultTerminal, mut st: Start, importer: Imp
     loop {
         term.draw(|f| ui::start::draw(f, &st))?;
         if let Ok(done) = rx.try_recv() {
-            let open = match done {
-                Done::Cloned(r) => st.cloned(r),
-                Done::Imported(r) => st.imported(r),
-            };
+            let Done::Imported(r) = done;
+            let open = st.imported(r);
             if open.is_some() {
                 return Ok(open);
             }
@@ -280,10 +311,13 @@ fn screen_loop(term: &mut ratatui::DefaultTerminal, mut st: Start, importer: Imp
             Step::Quit => return Ok(None),
             Step::Open(dir) => return Ok(Some(dir)),
             Step::Clone => {
-                let (tx, dir) = (tx.clone(), st.dir.clone());
-                std::thread::spawn(move || {
-                    let _ = tx.send(Done::Cloned(course::clone(&SystemGit, course::COURSE_URL, &dir)));
-                });
+                restore();
+                let result = clone_here(&st.dir);
+                *term = init();
+                term.clear()?;
+                if let Some(dir) = st.cloned(result) {
+                    return Ok(Some(dir));
+                }
             }
             Step::Import(pdfs) => {
                 let Some((exe, out)) = importer.clone() else { continue };
