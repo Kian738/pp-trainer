@@ -13,6 +13,8 @@ pub struct Visit {
     pub exits: Vec<i32>,
     /// The whole chain's result, once it ended: shown and graded in place of one file's.
     pub chain: Option<FileResult>,
+    /// The `Compiler` section shows every warning, not only the first.
+    pub compiler_open: bool,
 }
 
 impl App {
@@ -21,6 +23,16 @@ impl App {
         let code = self.course_code.as_deref().unwrap_or(&self.code);
         let files = self.current().map_or(1, |e| e.files.len());
         kind::kind(code, files, self.content.as_ref())
+    }
+
+    /// The `Compiler` section of the result shows every warning.
+    pub fn compiler_open(&self) -> bool {
+        self.visit.compiler_open
+    }
+
+    /// A click on the `Compiler` row: all warnings, or the first only.
+    pub fn toggle_compiler(&mut self) {
+        self.visit.compiler_open = !self.visit.compiler_open;
     }
 
     /// The exit codes he has seen this visit.

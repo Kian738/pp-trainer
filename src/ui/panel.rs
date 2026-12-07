@@ -1,7 +1,7 @@
-//! The right-hand panel: always the task, opened at its top, above a fixed block with the mode
-//! and, for a prediction before the run, the field. After the run the block has the mode line
-//! only: the result is in its own pane under the code (see `output`), so the task, the revealed
-//! Tipp and the script link stay where they were.
+//! The right-hand panel: always the task, opened at its top, above a fixed block with the
+//! question and, for a prediction before the run, the field. The mode is a badge in the top
+//! right of the border. After the run the result is in its own pane under the code (see
+//! `output`), so the task, the revealed Tipp and the script link stay where they were.
 
 use super::{ACCENT, bold, dim, measure, task};
 use super::blocks::Action;
@@ -14,26 +14,31 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph};
 
-/// Rows of the stacked panel: two border rows, the mode line, the blank, the prompt, the hint
+/// Rows of the stacked panel: two border rows, the question, the blank, the prompt, the hint
 /// and two rows of task text.
 pub const MIN_PANEL: u16 = 8;
 
 /// The colour of the write mode word (predictions use ACCENT).
 pub const WRITE: Color = Color::Magenta;
 
-/// The mode line of a write task: "In VS Code schreiben · ● wartet aufs Speichern". The dot
-/// pulses (bright and dim every 600 ms) unless the screen is still; while it runs: "● läuft …".
-fn write_line(app: &App) -> Line<'static> {
-    if app.phase == Phase::Running {
-        return Line::from(vec![Span::styled("● ", Style::default().fg(WRITE)), Span::styled("läuft …", dim())]);
+/// The mode badge in the border's top right: ` Vorhersage `, or for a write task
+/// ` Schreiben · ● wartet aufs Speichern `. The dot pulses (bright and dim every 600 ms) unless
+/// the screen is still; while his file runs: ` Schreiben · ● läuft … `.
+fn badge(app: &App) -> Line<'static> {
+    let kind = app.kind();
+    if !app.is_write() {
+        return Line::from(Span::styled(format!(" {} ", kind.badge()), bold().fg(ACCENT)));
     }
-    let dot = if app.still || app.blink { Style::default().fg(WRITE) } else { dim().fg(WRITE) };
-    Line::from(vec![
-        Span::styled("In VS Code schreiben", bold().fg(WRITE)),
-        Span::styled(" · ", dim()),
-        Span::styled("●", dot),
-        Span::styled(" wartet aufs Speichern", dim()),
-    ])
+    let mut spans = vec![Span::styled(" Schreiben", bold().fg(WRITE))];
+    if app.phase == Phase::Running {
+        spans.extend([Span::styled(" · ", dim()), Span::styled("●", Style::default().fg(WRITE)), Span::styled(" läuft … ", dim())]);
+    } else if app.phase == Phase::Predict {
+        let dot = if app.still || app.blink { Style::default().fg(WRITE) } else { dim().fg(WRITE) };
+        spans.extend([Span::styled(" · ", dim()), Span::styled("●", dot), Span::styled(" wartet aufs Speichern ", dim())]);
+    } else {
+        spans.push(Span::raw(" "));
+    }
+    Line::from(spans)
 }
 
 pub(super) fn block() -> Block<'static> {
@@ -42,7 +47,11 @@ pub(super) fn block() -> Block<'static> {
 
 pub fn draw(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect) -> Drawn {
     let inner = block().inner(area);
-    f.render_widget(block(), area);
+    let mut badge = badge(app);
+    if badge.width() + 4 > area.width as usize {
+        badge = Line::default();
+    }
+    f.render_widget(block().title_top(badge.right_aligned()), area);
     if inner.width == 0 || inner.height == 0 {
         return Drawn::default();
     }
@@ -59,17 +68,15 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) -> Dr
     // Each row has a rank: when the panel is too short the highest ranks go first, so the prompt
     // (rank 0) is never pushed out, then the mode line, then the rest.
     let mut fixed: Vec<(Line, u8)> = Vec::new();
-    if write {
-        fixed.push((write_line(app), 0));
-    } else {
+    if !write {
         let ask = match app.kind() {
-            crate::kind::Kind::Chain => format!(" · Was gibt {} aus?", app.chain_line()),
-            crate::kind::Kind::CompileError => " · Was meldet der Compiler?".to_string(),
-            _ => " · Was gibt es aus?".to_string(),
+            crate::kind::Kind::Chain => format!("Was gibt {} aus?", app.chain_line()),
+            crate::kind::Kind::CompileError => "Was meldet der Compiler?".to_string(),
+            _ => "Was gibt es aus?".to_string(),
         };
-        fixed.push((Line::from(vec![Span::styled("Vorhersagen", bold().fg(ACCENT)), Span::styled(ask, bold())]), 2));
+        fixed.push((Line::from(Span::styled(ask, bold())), 2));
+        fixed.push((Line::default(), 3));
     }
-    fixed.push((Line::default(), 3));
     let mut cursor_at = None;
     // After the run the result is in the output pane; the block keeps the mode line only.
     let asking = !write && app.phase != Phase::Result;

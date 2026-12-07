@@ -12,6 +12,7 @@ mod panel;
 mod reader;
 mod sections;
 mod solution;
+mod verdict;
 pub(crate) mod result;
 pub mod start;
 pub mod task;

@@ -83,7 +83,7 @@ pub(super) fn wants(s: &str, list: &[&str]) {
 fn predict_screen() {
     let a = app();
     let (s, hits) = render(&a, 120, 24);
-    wants(&s, &["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Vorhersagen", "Was gibt es aus?", "Tippen oder nur denken.", "Enter ausführen", "Esc Menü", "char b = 0xff;", "Code · nur lesen"]);
+    wants(&s, &["Kap. 4", "0/1", "04.06i", "integer promotion", "neu", "Ausprobieren", "Was gibt es aus?", "Tippen oder nur denken.", "Enter ausführen", "Esc Menü", "char b = 0xff;", "Code · nur lesen"]);
     assert!(hits.buttons.iter().any(|(_, k)| *k == Key::Enter));
 }
 
@@ -124,7 +124,7 @@ fn gap_examples_say_so() {
     let mut a = app();
     a.on_key(Key::PageDown);
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["In VS Code schreiben", "Enter im Editor öffnen"]);
+    wants(&s, &["Schreiben", "wartet aufs Speichern", "Enter im Editor öffnen"]);
     assert!(!s.contains("Enter ausführen") && !s.contains("Was gibt es aus?"));
 }
 
@@ -330,7 +330,7 @@ fn result_shows_script_output_when_it_differs_and_the_explanation() {
     let mut a = with_content(script("Aufgabe."));
     answer(&mut a, "b: 4294967295\n", vec![]);
     let (s, _) = render(&a, 120, 30);
-    wants(&s, &["b: 4294967295", "Im Skript:", "b: 255", "Skript", "Das char wird zu int erweitert."]);
+    wants(&s, &["b: 4294967295", "Ausgabe im Skript", "○ anders als im Skript", "b: 255", "Skript", "Das char wird zu int erweitert."]);
 }
 
 #[test]
@@ -338,8 +338,8 @@ fn result_says_when_the_output_matches_the_script() {
     let mut a = with_content(script("Aufgabe."));
     answer(&mut a, "b: 255  \n\n", vec![]);
     let (s, _) = render(&a, 120, 30);
-    wants(&s, &["Ausgabe wie im Skript", "Das char wird zu int erweitert."]);
-    assert!(!s.contains("Im Skript:"), "{s}");
+    wants(&s, &["Ausgabe     ✓ wie im Skript", "Das char wird zu int erweitert."]);
+    assert!(!s.contains("Ausgabe im Skript"), "{s}");
 }
 
 #[test]
@@ -425,7 +425,7 @@ fn an_empty_main_shows_the_gap_hint_instead_of_a_bare_question() {
     let src = FakeSource::with(&[("04.07a_x", "p.c", "#include <stdio.h>\n\nint main(void)\n{\n    // hier schreiben\n}\n")]);
     let a = app_on(src, MemContent::default());
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["In VS Code schreiben", "Code · in VS Code bearbeiten"]);
+    wants(&s, &["Schreiben", "Code · in VS Code bearbeiten"]);
     assert!(!s.contains("Was gibt es aus?"), "a gap is written, not predicted");
 }
 
@@ -444,7 +444,7 @@ pub(super) fn pi_app() -> App {
 fn a_write_task_opens_the_editor_and_checks_the_soll_output() {
     let mut a = pi_app();
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["In VS Code schreiben", "Enter im Editor öffnen", "Geben Sie den Code an"]);
+    wants(&s, &["Schreiben", "Enter im Editor öffnen", "Geben Sie den Code an"]);
     assert!(!s.contains("Was gibt es aus?"), "{s}");
     let fx = a.on_key(Key::Enter);
     assert!(fx.iter().any(|e| matches!(e, Effect::Edit { line: 6, .. })), "{fx:?}");
@@ -463,13 +463,13 @@ fn a_write_task_opens_the_editor_and_checks_the_soll_output() {
     let j = job(a.on_changes(std::slice::from_ref(&save), false));
     a.on_outcome(&j, Outcome { run: Some(ran("pi: 3.141592653589793\n")), ..Outcome::default() });
     let (s, _) = render(&a, 120, 24);
-    wants(&s, &["✓ stimmt", "Ausgabe"]);
+    wants(&s, &["✓ wie im Skript", "Ausgabe"]);
     assert_eq!(a.suggested(), crate::schedule::Mark::Done);
 
     let j = job(a.on_changes(std::slice::from_ref(&save), false));
     a.on_outcome(&j, Outcome { run: Some(ran("pi: 3.14\n")), ..Outcome::default() });
-    let (s, _) = render(&a, 120, 24);
-    wants(&s, &["Zeile 1, ab Zeichen 9 anders", "Erwartet", "pi: 3.141592653589793"]);
+    let (s, _) = render(&a, 120, 40);
+    wants(&s, &["Zeile 1, ab Zeichen 9", "Ausgabe im Skript", "pi: 3.141592653589793"]);
     assert_eq!(a.suggested(), crate::schedule::Mark::Open);
 }
 

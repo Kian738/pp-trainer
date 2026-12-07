@@ -57,7 +57,7 @@ fn the_output_is_under_the_code_and_the_task_stays_beside_it() {
     let (o, p) = (region(&s, out), region(&s, panel));
     assert!(o.contains("Ausgabe") && o.contains("b: 255"), "{s}");
     assert!(!p.contains("Ausgabe") && !p.contains("b: 255"), "the panel has no result any more\n{s}");
-    assert!(p.contains("Was druckt dieses Programm?") && p.contains("Vorhersagen · Was gibt es aus?"), "task and mode line stay\n{s}");
+    assert!(p.contains("Was druckt dieses Programm?") && p.contains("Was gibt es aus?"), "task and mode line stay\n{s}");
     assert!(!p.contains('›') && !p.contains("Tippen oder nur denken."), "no input field after the run\n{s}");
     assert!(!region(&s, code).contains("Ausgabe"), "{s}");
     assert_eq!(hits.output_divider, Rect { height: 1, ..out });
@@ -212,7 +212,7 @@ fn the_narrow_stacked_layout_has_code_output_and_task_without_overlap() {
     assert_eq!(hits.divider.width, 0, "stacked: no vertical divider");
     wants(&region(&s, hits.code), &["Code"]);
     wants(&region(&s, hits.output), &["Ausgabe", "zeile 0"]);
-    wants(&region(&s, hits.panel), &["Was druckt dieses Programm?", "Vorhersagen"]);
+    wants(&region(&s, hits.panel), &["Was druckt dieses Programm?", "Ausprobieren"]);
 }
 
 fn wants(s: &str, list: &[&str]) {

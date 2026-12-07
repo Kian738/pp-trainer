@@ -129,7 +129,7 @@ fn umlauts_are_cut_on_char_boundaries() {
     let a = written(code, "Grösse: 5\n");
     let (b, hits) = buffer(&a);
     let (s, _) = super::tests::render(&a, W, H);
-    assert!(s.contains("Zeile 1, ab Zeichen 4 anders"), "{s}");
+    assert!(s.contains("Zeile 1, ab Zeichen 4"), "{s}");
     let [want] = find(&b, hits.output, "Größe: 5")[..] else { panic!("{s}") };
     assert_eq!(style_at(&b, (want.0 + 3, want.1)), (Color::Green, true, true));
     assert!(!style_at(&b, (want.0 + 2, want.1)).1);
@@ -141,10 +141,10 @@ fn umlauts_are_cut_on_char_boundaries() {
 fn a_matching_write_task_has_no_marks() {
     let a = written(PI, "pi: 3.141592653589793\n");
     let (s, _) = super::tests::render(&a, W, H);
-    assert!(s.contains("✓ stimmt") && !s.contains("anders"), "{s}");
+    assert!(s.contains("✓ wie im Skript") && !s.contains("anders"), "{s}");
 }
 
-/// A predict task: the dim "Im Skript:" block marks where the script's output starts to differ.
+/// A predict task: the dim "Ausgabe im Skript" block marks where the script's output starts to differ.
 #[test]
 fn the_script_block_of_a_predict_task_marks_the_first_difference() {
     let m = MemContent::default();
@@ -155,7 +155,7 @@ fn the_script_block_of_a_predict_task_marks_the_first_difference() {
     answer(&mut a, "b: 256\n", vec![]);
     let (b, hits) = buffer(&a);
     let (s, _) = super::tests::render(&a, W, H);
-    let head = find(&b, hits.output, "Im Skript:")[0];
+    let head = find(&b, hits.output, "Ausgabe im Skript")[0];
     let want = (hits.output.x + (head.0 - hits.output.x), head.1 + 1);
     assert_eq!(b[(want.0, want.1)].symbol(), "b");
     assert_eq!(style_at(&b, (want.0 + 5, want.1)), (Color::Green, true, true), "{s}");

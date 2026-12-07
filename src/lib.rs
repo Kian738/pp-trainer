@@ -37,4 +37,5 @@ pub mod tips;
 pub mod ui;
 pub mod variant;
 pub mod watch;
+pub mod words;
 pub mod write_task;

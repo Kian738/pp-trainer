@@ -10,18 +10,19 @@ use ratatui::text::{Line, Span};
 /// Rows shown at most; the rest is counted.
 const MAX_ROWS: usize = 40;
 
-/// The `Musterlösung` section, or nothing when there is no solution for this file.
+/// The `Code der Musterlösung` section, or nothing when there is no solution for this file
+/// or his code is the same.
 pub(super) fn section(lines: &mut Vec<Line<'static>>, app: &App) {
     let Some(solution) = app.solution_code() else { return };
     let rows = code_diff::rows(&app.code, solution);
+    // The same code: the `Code` row on top says so.
+    if rows.is_empty() {
+        return;
+    }
     if !lines.is_empty() {
         lines.push(Line::default());
     }
-    if rows.is_empty() {
-        lines.push(Line::from(vec![Span::styled("Musterlösung", bold()), Span::styled("   dein Code ist derselbe", dim())]));
-        return;
-    }
-    lines.push(Line::from(vec![Span::styled("Musterlösung", bold()), Span::styled("   − deins · + Lösung", dim())]));
+    lines.push(Line::from(vec![Span::styled(crate::words::CODE_OF_SOLUTION, bold()), Span::styled("   − deins · + Lösung", dim())]));
     for row in rows.iter().take(MAX_ROWS) {
         let (sign, base) = match row.side {
             Side::Context => ("  ", dim()),

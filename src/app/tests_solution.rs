@@ -87,8 +87,8 @@ fn the_solution_runs_only_after_his_result_and_becomes_the_reference() {
     assert_eq!(r.app.suggested(), Mark::Open);
     assert!(solution_runs(r.app.take_effects()).is_empty(), "once per visit");
     let s = render(&r.app);
-    assert!(s.contains("Musterlösung gibt aus"), "{s}");
-    assert!(s.contains("− deins · + Lösung"), "{s}");
+    assert!(s.contains("Ausgabe der Musterlösung"), "{s}");
+    assert!(s.contains("Code der Musterlösung"), "{s}");
     assert!(s.contains("+ printf(\"b: %d\\n\", b);"), "{s}");
     assert!(s.contains("− printf(\"b: %u\\n\", b);"), "{s}");
 }
@@ -99,7 +99,7 @@ fn the_same_output_as_the_solution_is_done() {
     let sol = his_result_then_solution(&mut r);
     r.app.on_outcome(&sol, ran("b: 4294967295\n"));
     assert_eq!(r.app.suggested(), Mark::Done);
-    assert!(render(&r.app).contains("✓ wie die Musterlösung"));
+    assert!(render(&r.app).contains("Ausgabe     ✓ wie Musterlösung"));
 }
 
 #[test]

@@ -84,6 +84,10 @@ impl App {
                     Some(Action::Goto { line, .. }) => self.edit_at(line),
                     Some(Action::Fig(_)) => self.on_key(Key::OpenFigure),
                     Some(Action::Tip) => self.on_key(Key::Tip),
+                    Some(Action::Compiler) => {
+                        self.toggle_compiler();
+                        vec![]
+                    }
                     Some(Action::ToTask) => {
                         self.tip_jump = None;
                         let to = { let m = self.metrics.borrow(); m.question_off.unwrap_or(m.task_max) };

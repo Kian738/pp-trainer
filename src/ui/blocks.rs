@@ -32,6 +32,8 @@ pub enum Action {
     Before(usize),
     /// Scroll the task panel back to what he is asked to do (the `Aufgabe` row, else the top).
     ToTask,
+    /// Show all compiler warnings, or only the first again.
+    Compiler,
 }
 
 #[derive(Debug, Clone)]
