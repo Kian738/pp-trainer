@@ -202,7 +202,9 @@ fn build_fresh(app: &App, width: usize, panel_h: usize) -> Task {
     for stage in app.tips_revealed() {
         t.tip_starts.push(t.lines.len() + 1);
         t.lines.push(Line::default());
-        t.lines.push(gutter(Line::from(Span::styled(stage.title(), bold()))));
+        if let Some(title) = stage.title() {
+            t.lines.push(gutter(Line::from(Span::styled(title, bold()))));
+        }
         t.meta.resize(t.lines.len(), Meta { page: c.page, ..Meta::default() });
         let rows = match &stage {
             Stage::Output(text) => text.lines().flat_map(|l| wrap::wrap_line(Line::from(l.to_string()), tw)).map(|line| (line, None)).collect::<Vec<_>>(),

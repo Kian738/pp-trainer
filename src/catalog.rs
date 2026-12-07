@@ -12,6 +12,10 @@ pub trait Source {
     fn c_files(&self, dir: &str) -> io::Result<Vec<String>>;
     fn read(&self, dir: &str, file: &str) -> io::Result<String>;
     fn path(&self, dir: &str, file: &str) -> PathBuf;
+    /// The course version of the file (git `HEAD`), which his edits do not change.
+    fn course(&self, _dir: &str, _file: &str) -> Option<String> {
+        None
+    }
 }
 
 /// One example folder: one card for scheduling, one or more programs.
@@ -178,6 +182,13 @@ impl Source for FsSource {
     fn path(&self, dir: &str, file: &str) -> PathBuf {
         self.root.join(dir).join(file)
     }
+
+    fn course(&self, dir: &str, file: &str) -> Option<String> {
+        use crate::course::Git;
+        let spec = format!("HEAD:./{dir}/{file}");
+        let out = crate::course::SystemGit.run(Some(&self.root), &["show", &spec], Some(std::time::Duration::from_secs(3))).ok()?;
+        out.ok.then(|| out.stdout.replace("\r\n", "\n"))
+    }
 }
 
 #[cfg(test)]
@@ -192,6 +203,8 @@ pub mod fake {
     #[derive(Default, Clone)]
     pub struct FakeSource {
         pub files: Rc<RefCell<BTreeMap<(String, String), String>>>,
+        /// The git `HEAD` versions, where a test sets one.
+        pub course: Rc<RefCell<BTreeMap<(String, String), String>>>,
     }
 
     impl FakeSource {
@@ -228,6 +241,9 @@ pub mod fake {
         }
         fn path(&self, dir: &str, file: &str) -> PathBuf {
             PathBuf::from("/fake").join(dir).join(file)
+        }
+        fn course(&self, dir: &str, file: &str) -> Option<String> {
+            self.course.borrow().get(&(dir.to_string(), file.to_string())).cloned()
         }
     }
 }

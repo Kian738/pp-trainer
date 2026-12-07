@@ -75,8 +75,9 @@ fn each_click_reveals_the_next_stage_and_the_row_goes_after_the_last() {
     assert!(s.contains("Tipp 2 von 2 ›") && !s.contains("Aus dem Skript"), "{s}");
     click_row(&mut a);
     let (s, hits) = render(&a, 120, 30);
-    let (out, script) = (s.find("So soll die Ausgabe").unwrap(), s.find("Aus dem Skript:").unwrap());
+    let (out, script) = (s.find("So soll die Ausgabe").unwrap(), s.find("Basis 16").unwrap());
     assert!(out < script, "in order\n{s}");
+    assert!(!s.contains("Aus dem Skript"), "no title above the explanation\n{s}");
     assert!(s.contains("Basis 16"), "the explanation is rendered as task text\n{s}");
     assert!(!s.contains("Tipp 2 von 2") && !s.contains("Tipp 1") && hits.actions.is_empty(), "no row after the last stage\n{s}");
 }

@@ -14,12 +14,13 @@ pub enum Stage {
 }
 
 impl Stage {
-    /// The line above the stage's content.
-    pub fn title(&self) -> &'static str {
+    /// The line above the stage's content. The script's explanation has none: every Tipp comes
+    /// from the script, so saying so is noise.
+    pub fn title(&self) -> Option<&'static str> {
         match self {
-            Stage::Output(_) => "So soll die Ausgabe aussehen:",
-            Stage::Script(_) => "Aus dem Skript:",
-            Stage::Answer(_) => "Lösung:",
+            Stage::Output(_) => Some("So soll die Ausgabe aussehen:"),
+            Stage::Script(_) => None,
+            Stage::Answer(_) => Some("Lösung:"),
         }
     }
 }

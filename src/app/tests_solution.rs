@@ -153,3 +153,17 @@ fn enter_is_hatte_ich_and_left_is_nicht_ganz() {
         assert_ne!(r.app.current().unwrap().name, EX, "moves on");
     }
 }
+
+/// Regression: on `04.05a_main` he wrote into the empty `main`, and the task turned into
+/// "Vorhersagen · Was gibt es aus?". Whether he writes comes from the course version.
+#[test]
+fn a_write_task_stays_one_after_he_wrote_code() {
+    let r = rig();
+    let key = (EX.to_string(), "p.c".to_string());
+    r.src.files.borrow_mut().insert(key.clone(), "int main()\n{\n\tint a = 2;\n}\n".into());
+    r.src.course.borrow_mut().insert(key, "int main()\n{\n\n}\n".into());
+    let mut r = r;
+    r.app.goto(1);
+    assert!(r.app.is_write());
+    assert!(!render(&r.app).contains("Was gibt es aus?"));
+}

@@ -172,6 +172,8 @@ pub struct App {
     /// Index into the current example's files.
     pub file: usize,
     pub code: String,
+    /// The course version of the file: whether it is a write task does not change as he types.
+    pub course_code: Option<String>,
     pub input: LineInput,
     pub phase: Phase,
     /// Results for the current example, by file name.
@@ -296,6 +298,7 @@ impl App {
             idx: 0,
             file: 0,
             code: String::new(),
+            course_code: None,
             input: LineInput::default(),
             phase: Phase::Done,
             results: BTreeMap::new(),
@@ -373,7 +376,7 @@ impl App {
 
     /// He writes code here (gap, `soll:` or a task that asks for code) instead of predicting.
     pub fn is_write(&self) -> bool {
-        write_task::is_write_task(&self.code, self.content.as_ref().map_or("", |c| c.task.as_str()))
+        write_task::is_write_task(self.course_code.as_deref().unwrap_or(&self.code), self.content.as_ref().map_or("", |c| c.task.as_str()))
     }
 
     /// What the output of the current file must be: what the material says, else what the
@@ -513,6 +516,7 @@ impl App {
             (Some(e), Some(f)) => self.src.read(&e.name, f).unwrap_or_default(),
             _ => String::new(),
         };
+        self.course_code = self.current().zip(self.file_name()).and_then(|(e, f)| self.src.course(&e.name, f));
     }
 
     fn load_content(&mut self) {
