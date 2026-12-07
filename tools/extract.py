@@ -219,12 +219,29 @@ def fill_box(box, spans):
     return taken
 
 
+WRAP_INDENT = 4  # a wrapped listing row continues 4 columns in
+
+
+def wrap_gap(row, cont, cols):
+    """what joins a wrapped row to its continuation. A space that stood at the break
+    shows as indent beyond WRAP_INDENT; a row filled to the last column was cut
+    mid-token (`"\` | `n"`); a short row broke after - . / or at a dropped space."""
+    row = row.rstrip()
+    if len(cont) - len(cont.lstrip(" ")) > WRAP_INDENT:
+        return " "
+    if len(row) >= cols or row.endswith(("-", ".", "/")):
+        return ""
+    return " "
+
+
 def box_lines(box):
     """logical lines of a box, continuation rows merged; classify sh / c."""
     sh = any(PROMPT.match(r["text"].strip()) for r in box["rowinfo"] if r["text"].strip())
     # a box without line numbers has no continuation rows: every printed row is a line
     numbered = any(r["num"] is not None for r in box["rowinfo"])
     lines = []
+    cols = round((box["x1"] - box["x0"]) / CW)
+    last = ""
     for r in box["rowinfo"]:
         txt = r["text"]
         if not txt.strip():
@@ -237,12 +254,14 @@ def box_lines(box):
             if sh and cont.startswith("#") and " #" not in prev.split("$", 1)[-1]:
                 lines[-1] = prev.rstrip() + "  " + cont
             else:
-                lines[-1] = prev.rstrip() + " " + cont
+                lines[-1] = prev.rstrip() + wrap_gap(last, txt, cols) + cont
+            last = txt
             continue
         if sh and r["comment_at"] is not None:
             ca = r["comment_at"]
             txt = txt[:ca].rstrip() + "  " + txt[ca:]
         lines.append(txt.rstrip())
+        last = txt
     while lines and lines[-1] == "":
         lines.pop()
     box["lines"] = lines
