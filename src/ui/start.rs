@@ -1,36 +1,91 @@
-//! The start screen without a course folder (see `crate::start`).
+//! The setup screen at first start (see `crate::start`): two rows with their status, the path
+//! being dropped or typed with what it is, and the keys.
 
 use super::{ACCENT, bold, dim};
-use crate::start::{Stage, Start};
+use crate::start::{Course, Kind, Script, Start, classify, path_of};
 use ratatui::Frame;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
-const USAGE: &str = "Aufruf: pp <Kursordner>";
+/// One row: glyph, name, what it is now.
+fn row<'a>(glyph: &'a str, color: Style, name: &'a str, text: String) -> Line<'a> {
+    Line::from(vec![
+        Span::styled(format!("  {glyph} "), color),
+        Span::styled(format!("{name:<13}"), bold()),
+        Span::raw(text),
+    ])
+}
+
+fn green() -> Style {
+    Style::default().fg(Color::Green)
+}
+fn red() -> Style {
+    Style::default().fg(Color::Red)
+}
+
+fn course_row(st: &Start) -> Line<'_> {
+    match &st.course {
+        Course::Missing => row("○", dim(), "Kursordner", format!("Enter klont nach {}, oder eigenen Ordner hineinziehen", st.dir.display())),
+        Course::Cloning => row("…", Style::default().fg(ACCENT), "Kursordner", "wird geklont …".into()),
+        Course::Ready(dir) => row("✓", green(), "Kursordner", dir.display().to_string()),
+        Course::Failed(msg) => row("✗", red(), "Kursordner", format!("{msg} · Enter: nochmal")),
+    }
+}
+
+fn script_row(st: &Start) -> Line<'_> {
+    let name = "Skript";
+    match &st.script {
+        Script::NoImporter => row("○", dim(), name, "kommt mit dem Kurs aus Moodle (pp-import fehlt)".into()),
+        Script::Missing => row("○", dim(), name, "Ordner mit den Skript-PDFs hineinziehen (optional)".into()),
+        Script::Present => row("✓", green(), name, "vorhanden".into()),
+        Script::Importing => row("…", Style::default().fg(ACCENT), name, "wird aus den PDFs gebaut, etwa 2 min …".into()),
+        Script::Done(line) => row("✓", green(), name, line.clone()),
+        Script::Failed(msg) => row("✗", red(), name, format!("{msg} · PDF-Ordner nochmal hineinziehen")),
+    }
+}
+
+/// What the path being typed is, live.
+fn typed_line(st: &Start) -> Option<Line<'_>> {
+    if st.typed.is_empty() {
+        return None;
+    }
+    let what = match classify(&path_of(&st.typed)) {
+        Kind::Course => Span::styled("  Kursordner · Enter", green()),
+        Kind::Pdfs(n) => Span::styled(format!("  {n} Skript-PDFs · Enter"), green()),
+        Kind::Other => Span::styled("  weder Beispiele noch PDFs", dim()),
+        Kind::NoDir => Span::styled("  kein Ordner", dim()),
+    };
+    Some(Line::from(vec![Span::styled("  › ", Style::default().fg(ACCENT)), Span::raw(st.typed.clone()), what]))
+}
 
 pub fn draw(f: &mut Frame, st: &Start) {
-    let key = Style::default().fg(ACCENT).add_modifier(ratatui::style::Modifier::BOLD);
+    let key = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
     let mut lines = vec![
-        Line::from(Span::styled(" Kein Kursordner gefunden.", bold())),
         Line::default(),
-        Line::from(vec![
-            Span::styled(" Enter", key),
-            Span::raw(format!(": Kursrepo klonen nach {}", st.dir.display())),
-        ]),
-        Line::from(vec![Span::styled(" Strg+C", key), Span::raw(" beenden")]),
+        Line::from(Span::styled("  pp einrichten", bold())),
+        Line::default(),
+        course_row(st),
+        script_row(st),
         Line::default(),
     ];
-    match &st.stage {
-        Stage::Ask => {}
-        Stage::Cloning => lines.push(Line::from(Span::styled(" klone …", dim()))),
-        Stage::Failed(msg) => {
-            lines.push(Line::from(Span::styled(format!(" {msg}"), Style::default().fg(Color::Red))));
-            lines.push(Line::from(vec![Span::styled(" Enter", key), Span::raw(": nochmal")]));
-        }
+    if let Some(l) = typed_line(st) {
+        lines.push(l);
+    }
+    if let Some(note) = &st.note {
+        lines.push(Line::from(Span::styled(format!("  {note}"), red())));
     }
     lines.push(Line::default());
-    lines.push(Line::from(Span::styled(format!(" {USAGE}"), dim())));
+    let enter = match &st.course {
+        Course::Missing => "klonen",
+        Course::Failed(_) => "nochmal",
+        _ => "los",
+    };
+    let mut hints = vec![Span::styled("  Enter", key), Span::raw(format!(" {enter}   ")), Span::styled("Ordner ziehen", key), Span::raw(" oder Pfad tippen   ")];
+    if !matches!(st.course, Course::Cloning) && st.script != Script::Importing {
+        hints.extend([Span::styled("Strg+C", key), Span::raw(" beenden")]);
+    }
+    lines.push(Line::from(hints));
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), f.area());
 }
 
@@ -41,35 +96,46 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::path::PathBuf;
+    use std::time::Instant;
 
     fn text(st: &Start) -> String {
-        let mut t = Terminal::new(TestBackend::new(80, 14)).unwrap();
+        let mut t = Terminal::new(TestBackend::new(110, 14)).unwrap();
         t.draw(|f| draw(f, st)).unwrap();
         let buf = t.backend().buffer().clone();
         (0..14)
-            .map(|y| (0..80).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>())
+            .map(|y| (0..110).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
     }
 
     #[test]
-    fn the_start_screen_says_what_to_press() {
-        let st = Start::new(PathBuf::from("C:/Users/x/Programmierpraktikum"));
+    fn both_rows_and_the_keys_are_shown() {
+        let st = Start::new(PathBuf::from("C:/Users/x/PP"), None, Script::Missing);
         let s = text(&st);
-        assert!(s.contains("Kein Kursordner gefunden."), "{s}");
-        assert!(s.contains("Enter: Kursrepo klonen nach C:/Users/x/Programmierpraktikum"), "{s}");
+        assert!(s.contains("○ Kursordner"), "{s}");
+        assert!(s.contains("Enter klont nach C:/Users/x/PP"), "{s}");
+        assert!(s.contains("○ Skript"), "{s}");
+        assert!(s.contains("Enter klonen"), "{s}");
         assert!(s.contains("Strg+C beenden"), "{s}");
-        assert!(s.contains("Aufruf: pp <Kursordner>"), "{s}");
     }
 
     #[test]
-    fn cloning_and_failure_are_shown_and_enter_retries() {
-        let mut st = Start::new(PathBuf::from("/d"));
-        st.on_key(Key::Enter);
-        assert!(text(&st).contains("klone …"));
-        st.cloned(Err("git nicht gefunden – Git installieren".into()));
+    fn cloning_hides_quit_and_failure_offers_retry() {
+        let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
+        st.on_key(Key::Enter, Instant::now());
         let s = text(&st);
-        assert!(s.contains("git nicht gefunden – Git installieren"), "{s}");
-        assert!(s.contains("Enter: nochmal"), "{s}");
+        assert!(s.contains("wird geklont"), "{s}");
+        assert!(!s.contains("Strg+C"), "{s}");
+        st.cloned(Err("git nicht gefunden".into()));
+        let s = text(&st);
+        assert!(s.contains("✗ Kursordner"), "{s}");
+        assert!(s.contains("Enter nochmal"), "{s}");
+    }
+
+    #[test]
+    fn a_typed_path_says_what_it_is() {
+        let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
+        st.typed = "Z:/gibt/es/nicht".into();
+        assert!(text(&st).contains("kein Ordner"));
     }
 }

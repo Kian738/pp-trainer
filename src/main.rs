@@ -47,19 +47,36 @@ fn run() -> Result<(), String> {
     let home = state::home();
     let store = JsonStore::in_home(&home);
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let root = match cli::find_root(arg.as_deref(), &cwd, store.load().root, Some(course::default_dir())) {
-        Ok(root) => root,
-        // No course and no argument: offer to clone it (Ctrl+C quits).
-        Err(_) if arg.is_none() => match start::clone_screen(course::default_dir()).map_err(|e| e.to_string())? {
-            Some(root) => root,
-            None => return Ok(()),
-        },
-        Err(e) => return Err(e),
-    };
     let dirs = cli::content_dirs(std::env::var_os("PP_CONTENT").map(PathBuf::from), &home);
     let env = Env::from_process();
     let importer = pp::import::find(std::env::current_exe().ok().as_deref(), std::env::var_os("PATH").as_deref());
     let import_to = pp::import::target(&dirs);
+    let setup_importer = importer.clone().zip(import_to.clone());
+    let has_script = pp::content::ContentSource::script(&FsContent { dirs: dirs.clone() }).is_some();
+    let mut saved = store.load();
+    let found = cli::find_root(arg.as_deref(), &cwd, saved.root.clone(), Some(course::default_dir()));
+    // The setup: without a course (and no argument), or once when the script can still be built.
+    let script = match (&setup_importer, has_script) {
+        (_, true) => start::Script::Present,
+        (None, false) => start::Script::NoImporter,
+        (Some(_), false) => start::Script::Missing,
+    };
+    let show = match &found {
+        Ok(_) => !has_script && setup_importer.is_some() && !saved.setup_seen,
+        Err(_) => arg.is_none(),
+    };
+    let root = if show {
+        let st = start::Start::new(course::default_dir(), found.ok(), script);
+        let chosen = start::setup_screen(st, setup_importer).map_err(|e| e.to_string())?;
+        saved.setup_seen = true;
+        let _ = store.save(&saved);
+        match chosen {
+            Some(root) => root,
+            None => return Ok(()),
+        }
+    } else {
+        found?
+    };
     let mut app = App::new(
         Box::new(FsSource::new(&root)),
         Box::new(FsContent { dirs }),

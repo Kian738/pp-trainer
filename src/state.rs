@@ -28,6 +28,8 @@ pub struct State {
     pub script_read: Option<usize>,
     /// Where he was in each example he left: it opens there again.
     pub places: std::collections::BTreeMap<String, Place>,
+    /// The setup screen was shown once; it comes back only without a course.
+    pub setup_seen: bool,
 }
 
 /// Where he was in one example.
