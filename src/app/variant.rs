@@ -207,6 +207,70 @@ impl App {
         }
     }
 
+    /// The keyboard path: Strg+←/→ picks the previous/next number on screen, + and − change it
+    /// live in the code, Enter runs it (like letting go). `None` when the key is not for it.
+    pub(super) fn on_number_key(&mut self, key: Key) -> Option<Vec<Effect>> {
+        if !self.variants_allowed() {
+            return None;
+        }
+        match key {
+            Key::WordLeft | Key::WordRight => {
+                self.pick_number(key == Key::WordRight);
+                Some(vec![])
+            }
+            Key::Char(c @ ('+' | '-')) if self.variant.is_some() => {
+                self.step_number(if c == '+' { 1 } else { -1 });
+                Some(vec![])
+            }
+            Key::Enter if self.variant.as_ref().is_some_and(|v| v.changed && v.to != v.from) => {
+                if let Some(v) = self.variant.as_mut() {
+                    v.held = true;
+                }
+                let effects = self.end_number_drag();
+                if let Some(v) = self.variant.as_mut() {
+                    v.changed = false;
+                }
+                Some(effects)
+            }
+            _ => None,
+        }
+    }
+
+    /// The next (or previous) number of the last frame after the picked one; the first with none.
+    fn pick_number(&mut self, forward: bool) {
+        let spots = self.metrics.borrow().numbers.clone();
+        if spots.is_empty() {
+            self.set_hint("keine Zahl zum Ziehen");
+            return;
+        }
+        let n = spots.len();
+        let at = self.variant.as_ref().and_then(|v| spots.iter().position(|s| v.is_at(s.line, s.nth)));
+        let i = match at {
+            Some(i) if forward => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None if forward => 0,
+            None => n - 1,
+        };
+        self.press_number(i, spots[i].rect.x);
+        if let Some(v) = self.variant.as_mut() {
+            v.held = false;
+        }
+    }
+
+    /// + or − on the picked number: the code shows the value at once, Enter runs it.
+    fn step_number(&mut self, by: i64) {
+        let Some(v) = self.variant.as_mut() else { return };
+        let to = (v.to + by).clamp(-LIMIT, LIMIT);
+        let Some(code) = with_value(&v.base, v.line, v.nth, to) else { return };
+        (v.to, v.changed, v.pending, v.outcome) = (to, true, None, None);
+        self.code = code;
+    }
+
+    /// Picked with the keyboard and changed, but not run yet.
+    pub fn number_waits(&self) -> bool {
+        self.variant.as_ref().is_some_and(|v| !v.held && v.changed && v.to != v.from)
+    }
+
     /// Keys that leave the variant alone: scrolling and the overlays.
     pub(super) fn keeps_variant(key: Key) -> bool {
         matches!(

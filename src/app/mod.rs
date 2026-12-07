@@ -552,6 +552,7 @@ pub use menu::MenuItem;
 mod nav;
 mod place;
 mod pointer;
+mod read_mark;
 mod reader;
 mod restart;
 mod run;
@@ -574,3 +575,5 @@ mod tests_menu;
 pub(crate) mod tests_reader;
 #[cfg(test)]
 mod tests_reader_keys;
+#[cfg(test)]
+mod tests_read_mark;

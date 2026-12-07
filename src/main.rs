@@ -26,7 +26,11 @@ const SETTLE: Duration = Duration::from_millis(150);
 const WHEEL: usize = 3;
 
 fn main() {
-    if let Err(e) = run() {
+    // Copies of "Zahl ziehen": this window's go when it ends, a hard-closed window's after a day.
+    pp::variant::sweep(&std::env::temp_dir().join("pp-variant"), std::time::Duration::from_secs(24 * 3600));
+    let result = run();
+    let _ = std::fs::remove_dir_all(pp::variant::root());
+    if let Err(e) = result {
         let width = terminal::size().map_or(80, |s| s.0 as usize).saturating_sub(4);
         eprintln!("pp: {}", cli::wrap(&e, width));
         std::process::exit(1);

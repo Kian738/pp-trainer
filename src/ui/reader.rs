@@ -152,11 +152,17 @@ fn scrollbar(f: &mut Frame, app: &App, track: Rect, (top, total, view): (usize, 
     let held = app.reader_dragging() || app.hover == Some(Hover::Scrollbar);
     let thumb = if held { Style::default().fg(ACCENT) } else { Style::default() };
     let h = track.height as usize;
-    let read = if total == 0 { 0 } else { (seen * h).div_ceil(total).min(h) };
+    let read = rd::read_cells(seen, total, h);
+    let mark_held = app.read_mark_held();
     for i in 0..h {
+        let handle = read > 0 && i == read - 1;
         let on = i >= start && i < start + len;
-        let (glyph, style) = if on {
+        let (glyph, style) = if on && !(mark_held && handle) {
             ("┃", thumb)
+        } else if handle {
+            // The handle of the read mark: grab it to move the mark.
+            let s = Style::default().fg(ACCENT);
+            ("━", if mark_held { s.add_modifier(Modifier::BOLD) } else { s })
         } else if i < read {
             ("│", Style::default().fg(ACCENT).add_modifier(Modifier::DIM))
         } else {

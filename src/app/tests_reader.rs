@@ -109,7 +109,7 @@ fn here(a: &App) -> String {
     doc.rows[top(a)].head.map(|i| doc.heads[i].text()).unwrap_or_default()
 }
 
-fn opened() -> App {
+pub(crate) fn opened() -> App {
     let mut a = reader_app();
     a.on_key(Key::Menu);
     a.on_key(Key::Char('s'));

@@ -56,6 +56,10 @@ pub struct Reader {
     pub seen: Cell<usize>,
     /// The view on screen now; it adds to `seen` once it has rested long enough.
     pub rest: Cell<Option<Rest>>,
+    /// The read mark is held (see `app::read_mark`): the mark before the drag.
+    pub mark_drag: Option<usize>,
+    /// The mark before the last drag, for Strg+Z.
+    pub mark_undo: Option<usize>,
 }
 
 impl Reader {
@@ -71,6 +75,8 @@ impl Reader {
             drag: None,
             seen: Cell::new(0),
             rest: Cell::new(None),
+            mark_drag: None,
+            mark_undo: None,
         }
     }
 
@@ -102,6 +108,16 @@ const DEFAULT_VIEW: usize = 22;
 /// Rows of `top .. top + view` that still fit: the largest `top`.
 pub fn max_top(total: usize, view: usize) -> usize {
     total.saturating_sub(view)
+}
+
+/// Track cells coloured as read: `seen_row` of `total` rows on a track of `h` cells.
+pub fn read_cells(seen_row: usize, total: usize, h: usize) -> usize {
+    if total == 0 { 0 } else { (seen_row * h).div_ceil(total).min(h) }
+}
+
+/// The last row whose read mark ends in track cell `cell` (the inverse of [`read_cells`]).
+pub fn row_of_cell(cell: usize, total: usize, h: usize) -> usize {
+    ((cell + 1) * total).checked_div(h.max(1)).unwrap_or(0).min(total).saturating_sub(1)
 }
 
 /// How far down the text is, in percent.

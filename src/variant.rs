@@ -5,9 +5,22 @@ use crate::app::Job;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Where the copies live: `<temp>/pp-variant`.
+/// Where this process puts its copies: `<temp>/pp-variant/<pid>`, so two windows of pp never
+/// clean up each other's copy.
 pub fn root() -> PathBuf {
-    std::env::temp_dir().join("pp-variant")
+    std::env::temp_dir().join("pp-variant").join(std::process::id().to_string())
+}
+
+/// Removes the copies under `base` older than `age` (left behind by a window that was closed
+/// hard). Called at start; errors are ignored, a leftover only costs disk space.
+pub fn sweep(base: &Path, age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(base) else { return };
+    for entry in entries.flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e >= age);
+        if old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Copies the files of the job's folder (not subfolders) to `<base>/<example>`, writes `code`
@@ -33,6 +46,17 @@ pub fn prepare(job: &Job, code: &str, base: &Path) -> io::Result<Job> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sweep_removes_old_copies_and_keeps_fresh_ones() {
+        let tmp = std::env::temp_dir().join(format!("pp-variant-sweep-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("1")).unwrap();
+        sweep(&tmp, std::time::Duration::from_secs(3600));
+        assert!(tmp.join("1").exists(), "a fresh copy (another window) stays");
+        sweep(&tmp, std::time::Duration::ZERO);
+        assert!(!tmp.join("1").exists());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn the_copy_has_the_changed_file_and_its_siblings_and_the_original_stays() {

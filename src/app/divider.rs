@@ -37,6 +37,9 @@ impl App {
 
     /// He let go: the width or height is kept for the next start.
     pub fn end_drag(&mut self) -> bool {
+        if self.read_mark_held() {
+            return self.drop_read_mark();
+        }
         if let Some(r) = self.reader.as_mut() {
             return r.drag.take().is_some();
         }

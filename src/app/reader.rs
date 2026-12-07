@@ -92,7 +92,7 @@ impl App {
         r.settle(Instant::now());
         let line_of = |b: usize| script.items.get(b).map(|i| i.line);
         let at = doc.rows.get(r.top.get()).and_then(|row| line_of(row.block));
-        let read = line_of(r.seen.get()).into_iter().chain(self.state.script_read).max();
+        let read = line_of(r.seen.get()).or(self.state.script_read);
         if (at, read) != (self.state.script_at, self.state.script_read) {
             self.state.script_at = at;
             self.state.script_read = read;
@@ -102,7 +102,7 @@ impl App {
 
     // ---- geometry -------------------------------------------------------------------------
 
-    fn reader_dims(&self) -> (usize, usize, usize) {
+    pub(super) fn reader_dims(&self) -> (usize, usize, usize) {
         let total = self.reader_view().map_or(0, |(d, _)| d.rows.len());
         let view = self.reader.as_ref().map_or(1, |r| r.view.get());
         let top = self.reader.as_ref().map_or(0, |r| r.top.get());
@@ -159,6 +159,7 @@ impl App {
                 }
             }
             Key::List => self.open_sections(),
+            Key::Undo => self.undo_read_mark(),
             _ => {}
         }
     }
@@ -391,6 +392,10 @@ impl App {
         let rel = (y.saturating_sub(BODY_TOP) as usize).min(view.saturating_sub(1));
         let (start, len) = rd::thumb(top, total, view, view);
         let on_thumb = rel >= start && rel < start + len;
+        if !on_thumb && self.grab_read_mark(rel, view) {
+            self.read_mark_to(y);
+            return;
+        }
         if let Some(r) = self.reader.as_mut() {
             r.drag = Some(if on_thumb { rel - start } else { len / 2 });
         }
@@ -402,6 +407,9 @@ impl App {
     /// The held thumb follows the pointer; `top` and with it the header change live. A heading
     /// within one track cell of the target pulls it in. True when the screen changed.
     pub fn reader_drag_to(&mut self, y: u16) -> bool {
+        if self.read_mark_held() {
+            return self.read_mark_to(y);
+        }
         let Some(grab) = self.reader.as_ref().and_then(|r| r.drag) else { return false };
         let (top, total, view) = self.reader_dims();
         let Some((doc, _)) = self.reader_view() else { return false };
@@ -416,6 +424,6 @@ impl App {
 
     /// The thumb is held.
     pub fn reader_dragging(&self) -> bool {
-        self.reader.as_ref().is_some_and(|r| r.drag.is_some())
+        self.reader.as_ref().is_some_and(|r| r.drag.is_some() || r.mark_drag.is_some())
     }
 }

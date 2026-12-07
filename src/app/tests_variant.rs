@@ -247,3 +247,20 @@ fn grabbing_another_number_puts_the_first_back() {
     a.number_drag_to(r.x + 2);
     assert_eq!(a.code, "int a = 5, b = 10;\n");
 }
+
+/// Without a mouse: Strg+→ picks the 5, + makes it 6 in the code, Enter runs it, Strg+Z goes back.
+#[test]
+fn a_number_is_picked_changed_and_run_with_the_keyboard() {
+    let (mut a, _) = on_result();
+    render(&a);
+    assert!(a.on_key(Key::WordRight).is_empty());
+    assert!(render(&a).0.contains("5 gewählt"));
+    a.on_key(Key::Char('+'));
+    assert!(a.code.contains("int a = 6;"), "{}", a.code);
+    assert!(render(&a).0.contains("Enter führt aus"));
+    let fx = runs(a.on_key(Key::Enter));
+    assert!(matches!(fx.as_slice(), [Effect::RunVariant { code, .. }] if code.contains("int a = 6;")), "{fx:?}");
+    assert_eq!(a.phase, Phase::Result, "Enter ran the variant, it did not go on");
+    a.on_key(Key::Undo);
+    assert!(a.variant.is_none() && a.code.contains("int a = 5;"));
+}

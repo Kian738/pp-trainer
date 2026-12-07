@@ -16,6 +16,9 @@ impl App {
         if self.reader.is_some() {
             return self.on_reader_key(key);
         }
+        if let Some(effects) = self.on_number_key(key) {
+            return effects;
+        }
         // A dragged number goes back with Strg+Z and with every key but the ones that only look.
         if self.variant.is_some() && (key == Key::Undo || !Self::keeps_variant(key)) {
             self.drop_variant();

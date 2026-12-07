@@ -66,9 +66,15 @@ pub(super) fn draw(f: &mut Frame, app: &App, area: Rect) {
     let mut frame = block();
     if let Some(v) = v {
         // What the lines say: this is not the real result.
-        frame = frame.title(Line::from(Span::styled(format!(" {} ", v.label()), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))));
+        let title = if v.to == v.from { format!(" {} gewählt ", v.from) } else { format!(" {} ", v.label()) };
+        frame = frame.title(Line::from(Span::styled(title, Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))));
+        // Picked with the keyboard: what the next key does.
+        let next = if app.number_waits() { Some(" Enter führt aus ") } else if v.to == v.from && !v.held() { Some(" + − ändert ") } else { None };
+        if let Some(next) = next {
+            frame = frame.title_bottom(Line::from(Span::styled(next, dim())).right_aligned());
+        }
     } else if matches!(app.hover, Some(Hover::Number(_))) {
-        frame = frame.title_bottom(Line::from(Span::styled(" Zahl ziehen ←→ ", dim())).right_aligned());
+        frame = frame.title_bottom(Line::from(Span::styled(" Zahl ziehen ←→ · Strg+→ ", dim())).right_aligned());
     }
     f.render_widget(frame, area);
     if app.dragging_output || app.hover == Some(Hover::OutputDivider) {
