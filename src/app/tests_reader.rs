@@ -488,3 +488,33 @@ fn a_section_reference_in_the_task_opens_the_reader_at_that_heading() {
     c.open_section("4.6.9");
     assert!(here(&c).starts_with("4.6"), "{}", here(&c));
 }
+
+/// "S. 84" and "Kapitel 4" are links too, and the header's page opens the script at the task's
+/// place; a target the script does not have ("S. 58", "Abschnitt 7.21 in [2]") is plain text.
+#[test]
+fn page_and_chapter_references_link_only_to_what_the_script_has() {
+    use crate::ui::tokens::Spot;
+    let task = "Von S. 84 und S. 58, vgl. Kapitel 4 und Abschnitt 7.21 in [2].";
+    let c = || Content { section: "4.5 x".into(), task: task.into(), page: 83, ..Content::default() };
+    let mut a = app_with_content(c());
+    let (s, hits) = shot(&a, 120, 30);
+    let spots: Vec<Spot> = a.metrics.borrow().tokens.iter().map(|t| t.1.clone()).collect();
+    for want in [Spot::Page(84), Spot::Section("4".into()), Spot::Page(83)] {
+        assert!(spots.contains(&want), "{want:?} missing in {spots:?}\n{s}");
+    }
+    for not in [Spot::Page(58), Spot::Section("7.21".into())] {
+        assert!(!spots.contains(&not), "{not:?} is a link\n{s}");
+    }
+    let click = |a: &mut App, hits: &Hits, spot: Spot| {
+        let i = a.metrics.borrow().tokens.iter().position(|t| t.1 == spot).unwrap();
+        let r = hits.tokens.iter().find(|t| t.1 == i).unwrap().0;
+        a.on_click(hits.spot(r.x + 1, r.y));
+    };
+    click(&mut a, &hits, Spot::Page(84));
+    assert!(here(&a).starts_with("4.6"), "{}", here(&a));
+
+    let mut b = app_with_content(c());
+    let (_, hits) = shot(&b, 120, 30);
+    click(&mut b, &hits, Spot::Page(83));
+    assert!(b.reader.is_some() && here(&b).starts_with("4.5"), "{}", here(&b));
+}

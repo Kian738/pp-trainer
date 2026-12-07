@@ -98,6 +98,27 @@ impl App {
         }
     }
 
+    /// Whether a click on `spot` leads somewhere: a section or a page the loaded script has.
+    /// "Abschnitt 7.21 in [2]" (the C standard) or "S. 58" (before the script's pages) is no link.
+    pub fn leads_somewhere(&self, spot: &crate::ui::tokens::Spot) -> bool {
+        use crate::markup::Block;
+        use crate::ui::tokens::Spot;
+        let items = self.script.as_ref().map_or(&[][..], |s| &s.items[..]);
+        match spot {
+            Spot::Copy(_) => true,
+            Spot::Section(n) => items.iter().any(|i| matches!(&i.block, Block::Heading { num, .. } if num == n)),
+            Spot::Page(p) => items.iter().any(|i| i.block == Block::Page(*p)),
+        }
+    }
+
+    /// Opens the reader at page `page` of the script.
+    pub fn open_page(&mut self, page: u32) {
+        let line = self.script.as_ref().and_then(|s| s.items.iter().find(|i| i.block == crate::markup::Block::Page(page))).map(|i| i.line);
+        if line.is_some() {
+            self.open_reader(line);
+        }
+    }
+
     /// The first row of the heading whose number starts the example's section ("4.5 Die …").
     fn section_row(&self, doc: &Doc) -> Option<usize> {
         let section = self.content.as_ref()?.section.split_whitespace().next()?.trim_end_matches('.').to_string();

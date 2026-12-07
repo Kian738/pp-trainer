@@ -76,6 +76,7 @@ impl App {
                 match spot {
                     Some(Spot::Copy(text)) => self.copy_command(&text),
                     Some(Spot::Section(num)) => self.open_section(&num),
+                    Some(Spot::Page(p)) => self.open_page(p),
                     None => {}
                 }
                 vec![]

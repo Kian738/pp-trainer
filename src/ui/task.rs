@@ -83,12 +83,17 @@ pub fn header_line(c: Option<&Content>, meta: Option<&Meta>, shown: &[Line], wid
     if !left.is_empty() && shown.iter().any(|l| plain(l) == left.trim()) {
         left.clear();
     }
-    let page = meta.map(|m| m.page).filter(|&p| p > 0).or_else(|| c.map(|c| c.page).filter(|&p| p > 0));
+    let page = header_page(c, meta);
     let right = page.map(|p| format!("S. {p}")).unwrap_or_default();
     let room = width.saturating_sub(right.chars().count() + 2);
     let left = clip_spans(vec![Span::raw(left)], room).into_iter().map(|s| s.content.to_string()).collect::<String>();
     let gap = width.saturating_sub(left.chars().count() + right.chars().count());
     Line::from(Span::styled(format!("{left}{}{right}", " ".repeat(gap)), dim()))
+}
+
+/// The page the header names: the line's, else the example's.
+pub fn header_page(c: Option<&Content>, meta: Option<&Meta>) -> Option<u32> {
+    meta.map(|m| m.page).filter(|&p| p > 0).or_else(|| c.map(|c| c.page).filter(|&p| p > 0))
 }
 
 /// Rows a figure may take in a right panel `inner_h` rows high: the panel minus two. Zero when

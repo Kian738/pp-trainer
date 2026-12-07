@@ -182,11 +182,12 @@ fn scrolled_task(f: &mut Frame, app: &App, gallery: &mut Gallery, area: Rect, pa
     // The marker sits right above the text it counts; the text hangs from the bottom.
     let body_bottom = area.bottom() - u16::from(below);
     let body_y = if marker { body_bottom - (end - start) as u16 } else { area.y };
-    if head_h > 0 {
-        f.render_widget(Paragraph::new(task::header_line(app.content.as_ref(), t.meta.get(start), &t.lines[start..end], area.width as usize)), head_area);
-    }
     let mut visible: Vec<Line> = t.lines[start..end].to_vec();
     clickable_rows(app, &t, start, &mut visible, Rect { y: body_y, height: (end - start) as u16, ..area });
+    if head_h > 0 {
+        let line = task::header_line(app.content.as_ref(), t.meta.get(start), &t.lines[start..end], area.width as usize);
+        f.render_widget(Paragraph::new(header_link(app, line, task::header_page(app.content.as_ref(), t.meta.get(start)), head_area)), head_area);
+    }
     f.render_widget(Paragraph::new(visible), Rect { y: body_y, height: (end - start) as u16, ..area });
     if marker {
         let row = Rect { y: body_y - 1, height: 1, ..area };
@@ -224,6 +225,10 @@ fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'
         .iter()
         .enumerate()
         .map(|(k, line)| if t.meta.get(start + k).is_some_and(|x| x.action.is_some()) { Vec::new() } else { super::tokens::tokens(line) })
+        .map(|mut row| {
+            row.retain(|w| app.leads_somewhere(&w.spot));
+            row
+        })
         .collect();
     let source = app.content.as_ref().map_or(String::new(), |c| crate::markup::plain(&c.task));
     super::tokens::join_wrapped(&mut words, visible, &source);
@@ -237,9 +242,9 @@ fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'
             let index = m.tokens.len();
             let flash = match &w.spot {
                 Spot::Copy(text) => app.copy_flash(text),
-                Spot::Section(_) => None,
+                Spot::Section(_) | Spot::Page(_) => None,
             };
-            let link = matches!(w.spot, Spot::Section(_));
+            let link = !matches!(w.spot, Spot::Copy(_));
             let lit = app.hover == Some(Hover::Token(index)) || (w.joined && hovered.as_ref() == Some(&w.spot));
             let style = move |s: Style| match flash {
                 Some(true) => s.fg(Color::Black).bg(Color::Green),
@@ -254,6 +259,20 @@ fn clickable_rows(app: &App, t: &task::Task, start: usize, visible: &mut [Line<'
             m.tokens.push((rect.intersection(rows), w.spot));
         }
     }
+}
+
+/// The header's "S. 79" opens the script at that page, so the script is one click from the
+/// task (user report: he did not find the script mode, it sat in the Esc menu only).
+fn header_link(app: &App, line: Line<'static>, page: Option<u32>, row: Rect) -> Line<'static> {
+    let Some(page) = page.filter(|&p| app.leads_somewhere(&Spot::Page(p))) else { return line };
+    let width = format!("S. {page}").chars().count();
+    let col = (line.width()).saturating_sub(width);
+    let mut m = app.metrics.borrow_mut();
+    let index = m.tokens.len();
+    let rect = Rect { x: row.x + col as u16, y: row.y, width: width as u16, height: 1 };
+    m.tokens.push((rect.intersection(row), Spot::Page(page)));
+    let lit = app.hover == Some(Hover::Token(index));
+    super::tokens::restyle(line, col, width, |s| if lit { s.add_modifier(Modifier::REVERSED) } else { s.add_modifier(Modifier::UNDERLINED) })
 }
 
 /// `clickable_rows` for any panel: `action_at(k)` is what row `k` of `visible` does.

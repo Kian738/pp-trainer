@@ -1,5 +1,6 @@
 //! The clickable words of a prose row of the task: an inline code token, a number or a hex
-//! literal (a click copies it) and "Abschnitt 5.2" (a click opens the script there).
+//! literal (a click copies it) and "Abschnitt 5.2", "Kapitel 5" or "S. 79" (a click opens the
+//! script there).
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -12,6 +13,8 @@ pub enum Spot {
     Copy(String),
     /// Open the script at the heading with this number ("5.2").
     Section(String),
+    /// Open the script at this page of the PDF ("S. 79").
+    Page(u32),
 }
 
 /// A clickable word: its first column in the row, its width in columns, what it does.
@@ -50,6 +53,19 @@ fn section_number(rest: &str) -> Option<String> {
     ok.then(|| num.to_string())
 }
 
+/// The words that lead a reference and whether the number after them is a page.
+const REFS: [(&str, bool); 4] = [(SECTION, false), ("Kapitel ", false), ("S. ", true), ("Seite ", true)];
+
+/// The reference at the start of `rest` (after its word): its length in chars and its spot.
+fn reference(rest: &str, page: bool) -> Option<(usize, Spot)> {
+    if page {
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let n = rest[..digits].parse().ok().filter(|_| digits <= 4)?;
+        return Some((digits, Spot::Page(n)));
+    }
+    section_number(rest).map(|num| (num.chars().count(), Spot::Section(num)))
+}
+
 /// A code colour (prose has none, or only bold and italic).
 fn coloured(s: Style) -> bool {
     s.fg.is_some_and(|c| c != Color::Reset)
@@ -77,19 +93,21 @@ pub fn tokens(line: &Line) -> Vec<Token> {
     let span = |a: usize, b: usize, spot: Spot| Token { col: cells[a].2, width: end_col(b) - cells[a].2, spot, code: false, joined: false };
     let mut out = Vec::new();
     let mut taken = vec![false; cells.len()];
-    // "Abschnitt 5.2": the word and the number are one link.
-    let head: Vec<char> = SECTION.chars().collect();
+    // "Abschnitt 5.2", "Kapitel 5", "S. 79": the word and the number are one link.
     let mut i = 0;
-    while i + head.len() < text.len() {
-        if text[i..i + head.len()] == head[..] {
-            let rest: String = text[i + head.len()..].iter().collect();
-            if let Some(num) = section_number(&rest) {
-                let b = i + head.len() + num.chars().count();
-                taken[i..b].iter_mut().for_each(|t| *t = true);
-                out.push(span(i, b, Spot::Section(num)));
-                i = b;
-                continue;
-            }
+    while i < text.len() {
+        let free = i == 0 || !text[i - 1].is_alphanumeric();
+        let hit = REFS.iter().find_map(|(word, page)| {
+            let head: Vec<char> = word.chars().collect();
+            let rest: String = text.get(i + head.len()..)?.iter().collect();
+            let found = free && text[i..].starts_with(&head);
+            found.then(|| reference(&rest, *page)).flatten().map(|(n, spot)| (head.len() + n, spot))
+        });
+        if let Some((len, spot)) = hit {
+            taken[i..i + len].iter_mut().for_each(|t| *t = true);
+            out.push(span(i, i + len, spot));
+            i += len;
+            continue;
         }
         i += 1;
     }
@@ -154,7 +172,7 @@ pub fn join_wrapped(rows: &mut [Vec<Token>], lines: &[Line], source: &str) {
     let text_start = |l: &Line| l.spans.iter().flat_map(|s| s.content.chars()).take_while(|c| c.is_whitespace()).count();
     let copy = |t: &Token| match &t.spot {
         Spot::Copy(s) => s.clone(),
-        Spot::Section(_) => String::new(),
+        Spot::Section(_) | Spot::Page(_) => String::new(),
     };
     let mut k = 0;
     while k + 1 < rows.len() {
@@ -247,6 +265,14 @@ mod tests {
     }
 
     #[test]
+    fn pages_and_chapters_are_links_and_a_word_ending_in_s_is_not() {
+        let l = Line::from("Von S. 79 und Seite 91, vgl. Kapitel 5. AUS. 3");
+        let got: Vec<Spot> = words(&l).into_iter().map(|w| w.2).collect();
+        assert_eq!(got, [Spot::Page(79), Spot::Page(91), Spot::Section("5".into()), Spot::Copy("3".into())]);
+        assert_eq!(words(&Line::from("S. 79"))[0].1, 5);
+    }
+
+    #[test]
     fn a_coloured_run_is_one_code_token_and_a_listing_row_has_none() {
         let code = Style::default().fg(Color::Cyan);
         let l = Line::from(vec![Span::raw("Typ "), Span::styled("unsigned", code), Span::styled(" ", code), Span::styled("int", code), Span::raw(" ist")]);
@@ -265,7 +291,7 @@ mod tests {
     fn joined(lines: &[Line<'static>], source: &str) -> Vec<Vec<(String, bool)>> {
         let mut rows: Vec<Vec<Token>> = lines.iter().map(tokens).collect();
         join_wrapped(&mut rows, lines, source);
-        rows.into_iter().map(|r| r.into_iter().map(|t| (match t.spot { Spot::Copy(s) | Spot::Section(s) => s }, t.joined)).collect()).collect()
+        rows.into_iter().map(|r| r.into_iter().map(|t| (match t.spot { Spot::Copy(s) | Spot::Section(s) => s, Spot::Page(p) => p.to_string() }, t.joined)).collect()).collect()
     }
 
     #[test]
