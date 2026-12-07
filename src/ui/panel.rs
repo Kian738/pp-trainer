@@ -30,7 +30,7 @@ fn badge(app: &App) -> Line<'static> {
     if !app.is_write() {
         return Line::from(Span::styled(format!(" {} ", kind.badge()), bold().fg(ACCENT)));
     }
-    let mut spans = vec![Span::styled(" Schreiben", bold().fg(WRITE))];
+    let mut spans = vec![Span::styled(format!(" {}", kind.badge()), bold().fg(WRITE))];
     if app.phase == Phase::Running {
         spans.extend([Span::styled(" · ", dim()), Span::styled("●", Style::default().fg(WRITE)), Span::styled(" läuft … ", dim())]);
     } else if app.phase == Phase::Predict {

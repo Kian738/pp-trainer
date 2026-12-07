@@ -187,6 +187,15 @@ fn with_content(c: Content) -> App {
     app_with(m)
 }
 
+/// Regression (real terminal, 04.05b): an exit-code task said ` Schreiben ` in its badge; the
+/// badge of every editor kind is that kind's own word.
+#[test]
+fn an_exit_code_task_says_exit_code_in_its_badge() {
+    let (s, _) = render(&with_content(script("Beenden Sie das Programm einmal mit dem Rückgabewert 0 und einmal mit dem Rückgabewert 1.")), 120, 24);
+    wants(&s, &["Exit-Code", "wartet aufs Speichern"]);
+    assert!(!s.contains("Schreiben"), "{s}");
+}
+
 #[test]
 fn task_text_shows_in_predict() {
     let (s, _) = render(&with_content(script("Was druckt dieses Programm?\n\nDenk an die Promotion.")), 120, 24);
