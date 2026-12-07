@@ -18,6 +18,24 @@ fn opens(fx: &[Effect]) -> Vec<&PathBuf> {
 }
 
 #[test]
+fn esc_empties_the_filter_first_and_enter_on_no_match_stays() {
+    let mut r = rig();
+    r.app.on_key(Key::List);
+    for c in "zz qq".chars() {
+        r.app.on_key(Key::Char(c));
+    }
+    r.app.on_key(Key::DeleteWord);
+    assert_eq!(r.app.list.as_ref().unwrap().filter, "zz ");
+    let at = r.app.idx;
+    assert!(r.app.on_key(Key::Enter).is_empty());
+    assert!(r.app.list.is_some() && r.app.idx == at, "nothing matches: Enter goes nowhere");
+    r.app.on_key(Key::Menu);
+    assert!(r.app.list.as_ref().is_some_and(|l| l.filter.is_empty()), "Esc empties the filter");
+    r.app.on_key(Key::Menu);
+    assert!(r.app.list.is_none(), "the second Esc closes");
+}
+
+#[test]
 fn a_write_task_opens_once_per_visit_in_vscode() {
     let mut r = rig();
     r.app.set_vscode(true);
@@ -72,6 +90,8 @@ fn ctrl_l_opens_the_list_on_the_current_example_and_enter_goes() {
     assert_eq!(r.app.list.as_ref().unwrap().selected(), WRITE, "the rows of the list move the cursor");
     r.app.on_key(Key::Char('x'));
     assert!(r.app.input.text.is_empty(), "letters do not reach the prediction while the list is open");
+    assert_eq!(r.app.list.as_ref().unwrap().filter, "x", "they filter the list");
+    r.app.on_key(Key::Backspace);
     r.app.on_key(Key::Enter);
     assert!(r.app.list.is_none());
     assert_eq!(r.app.idx, WRITE);

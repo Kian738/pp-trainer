@@ -106,10 +106,10 @@ fn dragging_changes_the_code_live_and_release_starts_exactly_one_run() {
     let saves = *store.saves.borrow();
     let x = grab(&mut a);
     assert!(a.number_held());
-    assert!(a.number_drag_to(x + 2));
+    assert!(a.number_drag_to(x + 3));
     assert!(a.code.contains("int a = 7;"), "{}", a.code);
     assert!(render(&a).0.contains("mit 7 statt 5"), "live label");
-    assert!(!a.number_drag_to(x + 2), "same value: nothing to draw");
+    assert!(!a.number_drag_to(x + 3), "same value: nothing to draw");
     let (job, code) = variant_run(a.end_number_drag());
     assert!(code.contains("int a = 7;") && code.contains("0x10"));
     assert_eq!(job.file, "p.c");
@@ -146,7 +146,7 @@ fn negative_values_are_bracketed_and_the_range_is_limited() {
     assert!(a.code.contains("3 - 5") || a.code.contains("(-"), "{}", a.code);
     let (mut b, _) = on_result_of("int a = 4;\n");
     let x = grab(&mut b);
-    b.variant.as_mut().unwrap().start_col = x + 9;
+    b.variant.as_mut().unwrap().start_col = x + 10;
     b.number_drag_to(x);
     assert_eq!(b.code, "int a = (-5);\n");
     let (mut c, _) = on_result_of("int a = 999998;
@@ -162,7 +162,7 @@ fn the_variant_output_replaces_the_result_without_touching_the_grade() {
     let cards = a.state.cards.clone();
     let runs_before = a.marker.runs;
     let x = grab(&mut a);
-    a.number_drag_to(x + 2);
+    a.number_drag_to(x + 3);
     let (job, _) = variant_run(a.end_number_drag());
     a.on_outcome(&job, out("7 7\n"));
     let (s, _) = render(&a);
@@ -177,7 +177,7 @@ fn the_variant_output_replaces_the_result_without_touching_the_grade() {
 fn a_compile_error_of_a_variant_is_shown_like_a_normal_one() {
     let (mut a, _) = on_result();
     let x = grab(&mut a);
-    a.number_drag_to(x + 2);
+    a.number_drag_to(x + 3);
     let (job, _) = variant_run(a.end_number_drag());
     a.on_outcome(&job, Outcome { problem: Some("gcc kaputt".into()), ..Outcome::default() });
     let (s, _) = render(&a);
@@ -188,7 +188,7 @@ fn a_compile_error_of_a_variant_is_shown_like_a_normal_one() {
 fn a_superseded_run_is_ignored() {
     let (mut a, _) = on_result();
     let x = grab(&mut a);
-    a.number_drag_to(x + 2);
+    a.number_drag_to(x + 3);
     let (old, _) = variant_run(a.end_number_drag());
     // A new drag of the same number before the first run answered.
     let x = grab(&mut a);
@@ -206,14 +206,14 @@ fn a_superseded_run_is_ignored() {
 fn leaving_and_undo_bring_the_original_code_back() {
     let (mut a, _) = on_result();
     let x = grab(&mut a);
-    a.number_drag_to(x + 2);
+    a.number_drag_to(x + 3);
     a.end_number_drag();
     assert!(a.variant.is_some());
     a.on_key(Key::Undo);
     assert!(a.variant.is_none() && a.code == CODE);
 
     let x = grab(&mut a);
-    a.number_drag_to(x + 2);
+    a.number_drag_to(x + 3);
     a.end_number_drag();
     a.goto(0);
     assert!(a.variant.is_none() && a.code == CODE);
@@ -222,7 +222,7 @@ fn leaving_and_undo_bring_the_original_code_back() {
     // A key that only scrolls keeps it; any other drops it.
     let (mut b, _) = on_result();
     let x = grab(&mut b);
-    b.number_drag_to(x + 2);
+    b.number_drag_to(x + 3);
     b.end_number_drag();
     b.on_key(Key::CodeDown);
     assert!(b.variant.is_some());
@@ -236,7 +236,7 @@ fn grabbing_another_number_puts_the_first_back() {
     let (_, hits) = render(&a);
     let (first, second) = (hits.numbers[0].0, hits.numbers[1].0);
     a.on_click(hits.spot(first.x, first.y));
-    a.number_drag_to(first.x + 5);
+    a.number_drag_to(first.x + 6);
     a.end_number_drag();
     assert!(a.code.contains("a = 10, b = 8"), "{}", a.code);
     let (_, hits) = render(&a);
@@ -244,7 +244,7 @@ fn grabbing_another_number_puts_the_first_back() {
     assert_eq!(r.x, second.x + 1, "the second number moved right with the longer first one");
     a.on_click(hits.spot(r.x, r.y));
     assert_eq!(a.code, "int a = 5, b = 8;\n");
-    a.number_drag_to(r.x + 2);
+    a.number_drag_to(r.x + 3);
     assert_eq!(a.code, "int a = 5, b = 10;\n");
 }
 
@@ -263,4 +263,23 @@ fn a_number_is_picked_changed_and_run_with_the_keyboard() {
     assert_eq!(a.phase, Phase::Result, "Enter ran the variant, it did not go on");
     a.on_key(Key::Undo);
     assert!(a.variant.is_none() && a.code.contains("int a = 5;"));
+}
+
+/// User report: dragging a 1 to the left jumped straight to -1, the 0 was unreachable.
+#[test]
+fn every_value_next_to_the_original_is_reachable_past_the_detent() {
+    let (mut a, _) = on_result_of("int a = 1;\n");
+    let x = grab(&mut a);
+    a.variant.as_mut().unwrap().start_col = x + 5;
+    let seen: Vec<i64> = (0..5u16).rev().map(|d| {
+        a.number_drag_to(x + d);
+        a.variant.as_ref().unwrap().to
+    }).collect();
+    assert_eq!(seen, vec![1, 0, -1, -2, -3]);
+    let mut seen = Vec::new();
+    for d in 5..9u16 {
+        a.number_drag_to(x + d);
+        seen.push(a.variant.as_ref().unwrap().to);
+    }
+    assert_eq!(seen, vec![1, 1, 2, 3]);
 }

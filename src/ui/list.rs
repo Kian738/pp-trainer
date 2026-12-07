@@ -1,10 +1,10 @@
 //! The list of all examples (Strg+L), drawn over the trainer. The pure rows are in `crate::list`.
 
-use super::{bold, dim};
+use super::{ACCENT, bold, dim};
 use crate::list::{Overlay, Row};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 
@@ -28,18 +28,42 @@ pub fn rect_h(area: Rect, height: u16) -> Rect {
     }
 }
 
+/// The title: `Beispiele`, and while he types `Beispiele · 4.5▏  3 von 120`.
+fn title(ov: &Overlay) -> Line<'static> {
+    if ov.filter.is_empty() {
+        return Line::from(Span::styled(" Beispiele ", bold()));
+    }
+    let (shown, all) = ov.counts();
+    Line::from(vec![
+        Span::styled(" Beispiele · ", bold()),
+        Span::styled(ov.filter.clone(), bold().fg(ACCENT)),
+        Span::styled("▏", Style::default().fg(ACCENT)),
+        Span::styled(format!("  {shown} von {all} "), dim()),
+    ])
+}
+
 /// Draws the list and returns its box (the wheel scrolls it). `rows` gets the screen rectangle
 /// and the row index of every example row on screen (for hover and click). `hover` is the row
-/// under a pointer that moved: it gets a `›` mark, never the selection (the keys own that).
+/// under a pointer that moved: it is bold, never the selection (the keys own that).
 pub fn draw(f: &mut Frame, ov: &Overlay, area: Rect, hover: Option<usize>, rows: &mut Vec<(Rect, usize)>) -> Rect {
     let r = rect(area);
     f.render_widget(Clear, super::margin(r, area));
-    let mut block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).title(Span::styled(" Beispiele ", bold()));
-    if let Some(t) = closing(r.width, &[" ↑ ↓ wählen · Enter öffnen · Esc schließen ", " Enter öffnen · Esc schließt ", " Esc schließt "]) {
+    let mut block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).title(title(ov));
+    let hints: &[&str] = if ov.filter.is_empty() {
+        &[" Tippen filtert · Enter öffnen · Esc schließen ", " Enter öffnen · Esc schließt ", " Esc schließt "]
+    } else {
+        &[" Enter öffnen · Esc leert den Filter ", " Esc leert ", ""]
+    };
+    if let Some(t) = closing(r.width, hints).filter(|t| !t.is_empty()) {
         block = block.title_bottom(Line::from(Span::styled(t, dim())).right_aligned());
     }
     let inner = block.inner(r);
     f.render_widget(block, r);
+    if ov.rows.is_empty() {
+        let none = Line::from(Span::styled(format!(" Nichts passt zu „{}“.", ov.filter), dim()));
+        f.render_widget(Paragraph::new(none), inner);
+        return r;
+    }
     let view = inner.height as usize;
     let top = ov.scroll_to_cursor(view);
     let width = inner.width as usize;
@@ -71,21 +95,30 @@ fn columns(width: usize) -> (usize, usize, usize, usize) {
     (NAME, title, state, KIND)
 }
 
+/// The glyph of a state word, the same everywhere: ✓ erledigt, ✗ offen (the last check did not
+/// match), › übersprungen, ○ neu.
+pub(super) fn state_glyph(state: &str) -> (&'static str, Style) {
+    match state {
+        "erledigt" => ("✓", Style::default().fg(Color::Green)),
+        "offen" => ("✗", Style::default().fg(Color::Red)),
+        "übersprungen" => ("›", dim()),
+        _ => ("○", dim()),
+    }
+}
+
 fn row_line(row: &Row, selected: bool, hovered: bool, width: usize) -> Line<'static> {
     match row {
         Row::Chapter(ch) => Line::from(Span::styled(fit(&format!(" Kapitel {ch}"), width), bold())),
         Row::Item(it) => {
             let (n, t, st, k) = columns(width);
-            let text = format!(
-                " {}  {}  {}  {}  {}",
-                if hovered { '›' } else { ' ' },
-                fit(&it.name, n),
-                fit(&it.label, t),
-                fit(&it.state, st),
-                fit(it.mode, k)
-            );
-            let style = if selected { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default() };
-            Line::from(Span::styled(fit(&text, width), style))
+            let (glyph, gs) = state_glyph(&it.state);
+            let text = format!("  {}  {}  {}  {}", fit(&it.name, n), fit(&it.label, t), fit(&it.state, st), fit(it.mode, k));
+            let mut style = if selected { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default() };
+            if hovered {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            let rest = fit(&text, width.saturating_sub(2));
+            Line::from(vec![Span::styled(" ", style), Span::styled(glyph, gs.patch(style)), Span::styled(rest, style)])
         }
     }
 }

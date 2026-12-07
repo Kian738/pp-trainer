@@ -161,8 +161,10 @@ impl App {
     pub fn number_drag_to(&mut self, col: u16) -> bool {
         let Some(v) = self.variant.as_mut().filter(|v| v.held) else { return false };
         let step = i64::from(col) - i64::from(v.start_col);
-        // A detent on the original: the first column either way is not yet a change.
-        let to = if v.anchor == v.from && step.abs() <= 1 { v.from } else { (v.anchor + step).clamp(-LIMIT, LIMIT) };
+        // A detent on the original: the first column either way is not yet a change, and it costs
+        // that column, so the neighbours (1 → 0) stay reachable instead of being jumped over.
+        let at = if v.anchor == v.from { step - step.signum() } else { step };
+        let to = (v.anchor + at).clamp(-LIMIT, LIMIT);
         if to == v.to {
             return false;
         }

@@ -13,6 +13,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
+const PREPROC: Color = Color::Rgb(140, 115, 205);
+
 pub(super) fn tok_style(t: Tok) -> Style {
     match t {
         Tok::Plain => Style::default(),
@@ -21,7 +23,9 @@ pub(super) fn tok_style(t: Tok) -> Style {
         Tok::Str => Style::default().fg(Color::Green),
         Tok::Number => Style::default().fg(Color::Yellow),
         Tok::Comment => Style::default().add_modifier(Modifier::DIM | Modifier::ITALIC),
-        Tok::Preproc => Style::default().fg(Color::Magenta).add_modifier(Modifier::DIM),
+        // Lavender, apart from the magenta keywords and readable on light and dark backgrounds
+        // (contrast about 4:1 on both); DIM made `#include` look disabled.
+        Tok::Preproc => Style::default().fg(PREPROC),
     }
 }
 

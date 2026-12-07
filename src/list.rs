@@ -1,5 +1,6 @@
 //! The list of all examples (Strg+L): rows grouped by chapter, one cursor that only stops on
-//! examples, and the words for each row's state. Pure: the app fills in the items.
+//! examples, and the words for each row's state. Typing filters it. Pure: the app fills in the
+//! items.
 
 use std::cell::Cell;
 
@@ -31,26 +32,81 @@ pub struct Overlay {
     pub cursor: usize,
     pub top: Cell<usize>,
     pub view: Cell<usize>,
+    /// What he typed; only the examples it matches are rows.
+    pub filter: String,
+    items: Vec<Item>,
+    /// The example he moved the cursor to: a filter that hides it and is taken back again
+    /// brings the cursor back to it.
+    pinned: usize,
+}
+
+/// Rows grouped by chapter.
+fn grouped<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut last_chapter = None;
+    for item in items {
+        if last_chapter != Some(item.chapter) {
+            rows.push(Row::Chapter(item.chapter));
+            last_chapter = Some(item.chapter);
+        }
+        rows.push(Row::Item(item.clone()));
+    }
+    rows
+}
+
+/// Every word of `filter` is in the row: its number (also as `4.5b` or `045b`), title, state
+/// or kind, case ignored. So `4.5`, `zeiger` and `offen schreiben` all work.
+pub fn matches(item: &Item, filter: &str) -> bool {
+    let short: Vec<String> = item.name.split('.').map(|p| p.trim_start_matches('0').to_string()).collect();
+    let hay = format!("{} {} {} {} {} {}", item.name, item.name.replace('.', ""), short.join("."), item.label, item.state, item.mode).to_lowercase();
+    filter.to_lowercase().split_whitespace().all(|w| hay.contains(w))
 }
 
 impl Overlay {
     /// Rows grouped by chapter; the cursor starts on `current` (or the first example).
     pub fn new(items: Vec<Item>, current: usize) -> Self {
-        let mut rows = Vec::new();
-        let mut last_chapter = None;
-        for item in items {
-            if last_chapter != Some(item.chapter) {
-                rows.push(Row::Chapter(item.chapter));
-                last_chapter = Some(item.chapter);
-            }
-            rows.push(Row::Item(item));
-        }
-        let cursor = rows
+        let rows = grouped(items.iter());
+        let mut o = Overlay { rows, cursor: 0, top: Cell::new(0), view: Cell::new(10), filter: String::new(), items, pinned: current };
+        o.cursor_on(current);
+        o
+    }
+
+    /// The cursor on example `idx` when it is a row, else on the first example.
+    fn cursor_on(&mut self, idx: usize) {
+        self.cursor = self
+            .rows
             .iter()
-            .position(|r| matches!(r, Row::Item(i) if i.idx == current))
-            .or_else(|| rows.iter().position(|r| matches!(r, Row::Item(_))))
+            .position(|r| matches!(r, Row::Item(i) if i.idx == idx))
+            .or_else(|| self.rows.iter().position(|r| matches!(r, Row::Item(_))))
             .unwrap_or(0);
-        Overlay { rows, cursor, top: Cell::new(0), view: Cell::new(10) }
+    }
+
+    /// Shows only the examples `filter` matches; the cursor stays on its example when that is
+    /// still there, else goes to the first match.
+    pub fn set_filter(&mut self, filter: String) {
+        self.rows = grouped(self.items.iter().filter(|i| matches(i, &filter)));
+        self.filter = filter;
+        self.top.set(0);
+        self.cursor_on(self.pinned);
+    }
+
+    fn pin(&mut self) {
+        if let Some(idx) = self.chosen() {
+            self.pinned = idx;
+        }
+    }
+
+    /// Examples shown and in all.
+    pub fn counts(&self) -> (usize, usize) {
+        (self.item_rows().count(), self.items.len())
+    }
+
+    /// The example under the cursor; `None` when the filter matches nothing.
+    pub fn chosen(&self) -> Option<usize> {
+        match self.rows.get(self.cursor) {
+            Some(Row::Item(i)) => Some(i.idx),
+            _ => None,
+        }
     }
 
     fn item_rows(&self) -> impl Iterator<Item = usize> + '_ {
@@ -69,6 +125,7 @@ impl Overlay {
     pub fn point(&mut self, row: usize) {
         if matches!(self.rows.get(row), Some(Row::Item(_))) {
             self.cursor = row;
+            self.pin();
         }
     }
 
@@ -81,6 +138,7 @@ impl Overlay {
         };
         if let Some(r) = found {
             self.cursor = r;
+            self.pin();
         }
     }
 
@@ -96,6 +154,7 @@ impl Overlay {
         };
         if let Some(r) = found {
             self.cursor = r;
+            self.pin();
         }
     }
 
@@ -104,6 +163,7 @@ impl Overlay {
         let found = if end { self.item_rows().last() } else { self.item_rows().next() };
         if let Some(r) = found {
             self.cursor = r;
+            self.pin();
         }
     }
 
@@ -182,6 +242,28 @@ mod tests {
         o.edge(true);
         o.page(1);
         assert_eq!(o.selected(), 29, "no move past the end");
+    }
+
+    #[test]
+    fn typing_filters_by_number_title_state_and_kind() {
+        let mut items = vec![item(0, 4, "04.05a"), item(1, 4, "04.05b"), item(2, 5, "05.06a"), item(3, 5, "05.06b")];
+        items[1].label = "Zeiger und Felder".into();
+        items[2].state = "offen".into();
+        items[3].mode = "Schreiben";
+        let mut o = Overlay::new(items, 3);
+        for (f, want) in [("4.5", vec![0, 1]), ("0405b", vec![1]), ("ZEIGER", vec![1]), ("offen", vec![2]), ("5 schreiben", vec![3]), ("", vec![0, 1, 2, 3])] {
+            o.set_filter(f.into());
+            let shown: Vec<usize> = o.rows.iter().filter_map(|r| if let Row::Item(i) = r { Some(i.idx) } else { None }).collect();
+            assert_eq!(shown, want, "{f:?}");
+        }
+        assert_eq!(o.chosen(), Some(3), "the cursor kept its example through the filters that showed it");
+        o.set_filter("4.5".into());
+        assert_eq!(o.chosen(), Some(0), "gone from the rows: the first match");
+        assert_eq!(o.counts(), (2, 4));
+        o.set_filter(String::new());
+        assert_eq!(o.chosen(), Some(3), "back where he was once the filter is gone");
+        o.set_filter("nichts".into());
+        assert_eq!((o.chosen(), o.rows.len()), (None, 0));
     }
 
     #[test]

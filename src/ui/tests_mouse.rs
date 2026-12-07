@@ -113,7 +113,7 @@ fn hovering_a_list_row_marks_it_without_moving_the_cursor_and_a_click_opens_it()
     assert!(app.on_hover(spot));
     assert_eq!(app.list.as_ref().unwrap().cursor, before, "a nudged mouse never steals the selection");
     let (_, buf) = frame(&app, 110, 32);
-    assert_eq!(buf[(r.x + 1, r.y)].symbol(), "›", "the hovered row gets the mark");
+    assert!(buf[(r.x + 4, r.y)].modifier.contains(ratatui::style::Modifier::BOLD), "the hovered row is bold");
     assert!(app.keys_take_over(), "a key clears the mark");
     assert_eq!(app.hover, None);
     assert!(!app.keys_take_over(), "nothing left to clear");

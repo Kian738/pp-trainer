@@ -83,15 +83,30 @@ impl App {
         vec![]
     }
 
-    /// While the list is open it takes every key: Enter goes to the example, Esc or Strg+L
-    /// closes it. Ctrl+C still quits.
+    /// While the list is open it takes every key: typing filters, Enter goes to the example,
+    /// Esc empties the filter and then closes, Strg+L closes. Ctrl+C still quits.
     fn on_list_key(&mut self, key: Key) -> Vec<Effect> {
         let Some(list) = self.list.as_mut() else { return vec![] };
+        let typed = |list: &mut crate::list::Overlay, f: &dyn Fn(&mut String)| {
+            let mut s = list.filter.clone();
+            f(&mut s);
+            list.set_filter(s);
+        };
         match key {
             Key::Quit => return self.quit(),
+            Key::Menu if !list.filter.is_empty() => list.set_filter(String::new()),
             Key::Menu | Key::List => self.list = None,
+            Key::Char(c) => typed(list, &|s| s.push(c)),
+            Key::Backspace => typed(list, &|s| {
+                s.pop();
+            }),
+            Key::DeleteWord => typed(list, &|s| {
+                let keep = s.trim_end().rfind(' ').map_or(0, |i| i + 1);
+                s.truncate(keep);
+            }),
+            Key::ClearLine => list.set_filter(String::new()),
             Key::Enter => {
-                let idx = list.selected();
+                let Some(idx) = list.chosen() else { return vec![] };
                 self.list = None;
                 self.goto(idx);
                 return self.take_effects();
