@@ -242,9 +242,10 @@ Danach"));
 }
 
 #[test]
-fn without_content_the_panel_is_unchanged() {
+fn without_content_the_panel_has_only_the_note() {
     let (s, _) = render(&app(), 120, 24);
-    assert!(!s.contains("S. 95") && !s.contains("Abbildung") && !s.contains("Skript") && !s.contains("↑"), "{s}");
+    assert!(!s.contains("S. 95") && !s.contains("Abbildung") && !s.contains("↑"), "{s}");
+    assert_eq!(s.matches("Skript").count(), 2, "the note names it once (PP-Skript) besides 'Kein Skript': {s}");
 }
 
 #[test]
@@ -493,8 +494,14 @@ fn the_pane_under_the_pointer_gets_the_wheel() {
 }
 
 #[test]
+fn without_any_script_the_panel_says_where_the_task_is() {
+    let (s, _) = render(&app_with(MemContent::default()), 120, 24);
+    wants(&s, &["Kein Skript geladen"]);
+}
+
+#[test]
 fn an_example_without_script_text_says_so() {
-    // a user: "bei Kapitel 5 und 6 fehlen fast alle Aufgabenstellungen"; a blank panel looked like a bug.
+    // User report: "bei Kapitel 5 und 6 fehlen fast alle Aufgabenstellungen"; a blank panel looked like a bug.
     let m = MemContent::default();
     m.put_script("# Skript\n");
     let (s, _) = render(&app_with(m), 120, 24);

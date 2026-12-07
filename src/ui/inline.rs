@@ -227,8 +227,8 @@ mod tests {
     #[test]
     fn prose_that_looks_like_code_stays_plain() {
         assert!(code("Geben Sie die Zahl(en) ein und lesen Sie Wert(e) aus.").is_empty(), "plural in brackets");
-        assert!(code("Ordner user\\temp und user\\new sind Pfade.").is_empty(), "a letter after the escape: a word");
-        assert!(code("Die Datei liegt in C:\\Users\\user\\Uebung.").is_empty(), "a Windows path");
+        assert!(code("Ordner anna\\temp und anna\\new sind Pfade.").is_empty(), "a letter after the escape: a word");
+        assert!(code("Die Datei liegt in C:\\Users\\anna\\Uebung.").is_empty(), "a Windows path");
         assert!(code("# Zeichen sind hier gemeint, Größe # 3").is_empty(), "a number sign in prose");
         assert!(code("Ist a < b und c > d, dann gilt a < c.").is_empty(), "comparisons with spaces");
         assert_eq!(code("Schreiben Sie #include <stdio.h> an den Anfang."), ["#include", "<stdio.h>"]);

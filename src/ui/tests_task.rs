@@ -38,7 +38,7 @@ fn the_sticky_header_follows_the_text_that_scrolls_under_it() {
     let mut a = app_with(content(&two_sections()), false);
     let (s, _) = render(&a, 120, 24);
     let top = header_row(&s);
-    // a user: "Der Titel steht oben doppelt." While the heading itself is on screen the header shows only the page.
+    // User report: "Der Titel steht oben doppelt." While the heading itself is on screen the header shows only the page.
     assert!(!top.contains("4.5 Erste") && top.trim_end_matches(['│', ' ']).ends_with("S. 88"), "{top}");
     assert!(s.contains("a Absatz 0") && !s.contains("b Absatz 7"));
     assert_eq!(s.matches("4.5 Erste").count(), 1, "at the very top the heading shows, the header does not repeat it");
@@ -126,7 +126,7 @@ fn a_command_row_says_what_a_click_does_and_copies_the_command_alone() {
     assert_eq!(a.toast(), Some("kopiert: git clone https://x.y/z.git"));
 }
 
-/// Regression (a user, 06.12.): a click on a command changed nothing on screen. The row itself
+/// Regression (user report): a click on a command changed nothing on screen. The row itself
 /// now answers with a green badge for the toast's two seconds, then reads as before.
 #[test]
 fn a_clicked_command_row_answers_in_place_until_the_toast_goes() {
@@ -184,7 +184,7 @@ fn the_panel_dump() {
 
 #[test]
 fn a_text_starting_on_an_earlier_page_never_shows_the_later_page_first() {
-    // a user: scrolling down from the top of the first task the page went from 83 to 82.
+    // User report: scrolling down from the top of the first task the page went from 83 to 82.
     let c = Content { page: 83, before: before(), ..content("@page 82\n\n## 4.5 Main\n\nText.") };
     let (s, _) = render(&app_with(c, true), 120, 24);
     let h = header_row(&s);

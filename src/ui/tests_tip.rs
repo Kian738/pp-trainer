@@ -132,7 +132,7 @@ fn the_menu_has_a_tipp_entry_only_while_a_stage_remains_and_it_closes_the_menu()
 
 #[test]
 fn after_a_tip_the_row_above_it_leads_back_to_the_task() {
-    // a user: after the Tipp is shown the task is hard to find again.
+    // User report: after the Tipp is shown the task is hard to find again.
     let long = (0..40).map(|i| format!("Absatz {i}")).collect::<Vec<_>>().join("\n\n");
     let out = (0..40).map(|i| format!("ß: {i}")).collect::<Vec<_>>().join("
 ");
@@ -149,7 +149,7 @@ fn after_a_tip_the_row_above_it_leads_back_to_the_task() {
 
 #[test]
 fn the_question_is_labelled_and_back_to_the_task_lands_on_it() {
-    // a user: "zurück zur Aufgabe bringt mich nur nach ganz oben, und ich kann nicht erkennen wo genau die Aufgabe ist".
+    // User report: "zurück zur Aufgabe bringt mich nur nach ganz oben, und ich kann nicht erkennen wo genau die Aufgabe ist".
     let lead = (0..30).map(|i| format!("Absatz {i}")).collect::<Vec<_>>().join("\n\n");
     let task = format!("{lead}\n\na) Schreiben Sie das Programm.");
     let out = (0..40).map(|i| format!("ß: {i}")).collect::<Vec<_>>().join("\n");
@@ -167,7 +167,7 @@ fn the_question_is_labelled_and_back_to_the_task_lands_on_it() {
 
 #[test]
 fn after_a_run_the_script_explanation_shows_as_a_tipp_even_when_none_was_asked_for() {
-    // a user: "Soll das mit dem Tipp nicht immer gelesen werden? Also auch wenn man die Aufgabe so gelöst kriegt?"
+    // User report: "Soll das mit dem Tipp nicht immer gelesen werden? Also auch wenn man die Aufgabe so gelöst kriegt?"
     let mut a = write_app(GAP, content(Some("ß: 3c"), "Hex ist Basis 16.", "Schreibe."));
     let fx = a.on_key(Key::Right);
     let job = fx.into_iter().find_map(|e| if let Effect::Run(j) = e { Some(j) } else { None }).expect("runs");
@@ -178,7 +178,7 @@ fn after_a_run_the_script_explanation_shows_as_a_tipp_even_when_none_was_asked_f
 
 #[test]
 fn scrolling_reuses_the_built_task_and_a_new_stage_rebuilds_it() {
-    // a user: scrolling lagged; every frame parsed and wrapped the whole text again.
+    // User report: scrolling lagged; every frame parsed and wrapped the whole text again.
     let mut a = write_app(GAP, content(Some("ß: 3c"), "Erklärung.", "Schreibe."));
     let first = super::task::build(&a, 60, 20);
     a.on_key(Key::TaskDown);

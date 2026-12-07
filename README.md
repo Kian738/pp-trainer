@@ -4,12 +4,20 @@ A terminal trainer for the C examples of the TUM Programmierpraktikum
 (`gitlab.lrz.de/ctpr/2026-27`). It shows one example, asks *"Was gibt es aus?"*,
 compiles and runs it, and compares the real output with the prediction.
 
-## Use
+## Install
 
-```
-cargo install --path .
-pp F:\Coding\Programmierpraktikum
-```
+1. Download the archive for your system from
+   [Releases](https://github.com/Kian738/pp-trainer/releases/latest) and put `pp`
+   (`pp.exe` on Windows) somewhere on your `PATH`.
+2. pp needs `gcc` and `git`:
+   - Windows: [MSYS2](https://www.msys2.org/) (`pacman -S mingw-w64-ucrt-x86_64-gcc`, then add
+     `C:\msys64\ucrt64\bin` to `PATH`) and [Git for Windows](https://git-scm.com/download/win).
+   - macOS: `xcode-select --install` (clang answers as `gcc`; `PP_CC=gcc-14` for real gcc).
+   - Linux: `sudo apt install gcc git` (or your distribution's packages).
+3. Start it in a terminal: `pp`. Without a course folder pp offers to clone the course
+   repository; with one, pass it: `pp ~/Code/2026-27`.
+
+Or build it yourself: `cargo install --git https://github.com/Kian738/pp-trainer`.
 
 Without an argument pp uses the current folder (or its parent, when started inside an
 example), else the folder from last time.
@@ -39,7 +47,7 @@ examples in course order, then the open ones; then "Alles durch".
 | Strg+L | list of all examples (*neu*, *offen*, *erledigt*): ↑ ↓ PgUp PgDn Home End, Enter goes |
 | Strg+R (write tasks) | *von vorn*: put the file back to the course version; his text is kept |
 | Strg+Z | take back the last *von vorn* (only on that visit) |
-| Strg+← →, Alt+← → | move by word in the field |
+| Strg+← →, Alt+← → | move by word in the field; on a predict result: pick a number of the code (*Zahl ziehen*), `+` `−` change it, Enter runs the example with it, Strg+Z goes back |
 | Strg+Backspace, Strg+W, Strg+U | delete word / clear the field |
 | Esc | closes the list or the menu; with none open it opens the **menu** |
 | Strg+C | quit at once (everything is saved) |
@@ -80,7 +88,7 @@ Nothing is written into the course repo. Everything lives in `%USERPROFILE%\.pp-
 - `backup/<example>/<file>.<unix time>` (`-2`, `-3` … within one second) — the text of a write task before *von vorn* (Strg+R).
 - `session.json` — the session marker below.
 
-## Session marker (for a companion app)
+## Session marker
 
 `session.json` is rewritten on start, on every run and *weiter*, and on quit:
 
@@ -118,7 +126,8 @@ they are kept out of git (`/content` is in `.gitignore`). One file per example,
 `<example folder>.json` (fields: `label`, `section`, `page`, `task`, `expected`, `explain`,
 `figures`; every field is optional), plus the figure PNGs next to it. pp looks in
 `%USERPROFILE%\.pp-trainer\content` first, then in `content/` of the repo. An example without
-content looks as before. The menu's `b` opens the example's figure in the default image viewer.
+content shows a note that the task is in the PP script on Moodle. The content is not part of
+this repository. The menu's `b` opens the example's figure in the default image viewer.
 
 ## Development
 

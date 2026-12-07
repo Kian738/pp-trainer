@@ -81,7 +81,7 @@ impl FsContent {
 }
 
 /// "05.07b" of "05.07b_implicit_cast_short": the extractor names a file by this key when the
-/// script prints only the key (a user: most tasks of chapter 5 had no text).
+/// script prints only the key (user report: most tasks of chapter 5 had no text).
 fn short_key(id: &str) -> Option<&str> {
     id.split_once('_').map(|(k, _)| k).filter(|k| !k.is_empty())
 }

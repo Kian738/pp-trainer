@@ -38,7 +38,7 @@ mod tests {
 
     #[test]
     fn an_example_opens_where_he_left_it_also_after_a_restart() {
-        // a user liked idea 4 ("Wo war ich"): back to an example, the same spot, the begun guess.
+        // Idea 4 ("Wo war ich"): back to an example, the same spot, the begun guess.
         let store = MemStore::default();
         let name = {
             let mut r = rig_with(store.clone(), day(1));

@@ -208,7 +208,7 @@ fn nothing_is_wider_than_the_width() {
 
 #[test]
 fn a_table_too_wide_wraps_inside_its_columns_instead_of_repeating_the_header() {
-    // a user at 04.06d: one record per row repeated "Spezifizierer: … Typ: …" and did not read as a table.
+    // User report at 04.06d: one record per row repeated "Spezifizierer: … Typ: …" and did not read as a table.
     let src = "| Spezifizierer | Typ | Darstellungsart |\n|---|---|---|\n| d oder i | int | Dezimalzahl mit Vorzeichen |\n| e oder E | double | Exponentialdarstellung, z.B. 1.4142136e+00 |\n| % |  | Prozentzeichen |";
     let t = rows(&doc(src, 60, Mode::Reader));
     assert!(t.iter().all(|l| l.chars().count() <= 60), "{t:#?}");
@@ -223,7 +223,7 @@ fn a_table_too_wide_wraps_inside_its_columns_instead_of_repeating_the_header() {
 
 #[test]
 fn table_cells_take_the_inline_c_colours() {
-    // a user: the printf table (S. 90) had no syntax colours, the prose around it had.
+    // User report: the printf table (S. 90) had no syntax colours, the prose around it had.
     let src = "| Spezifizierer | Typ | Darstellungsart |
 |---|---|---|
 | s | char * | Zeichenkette |

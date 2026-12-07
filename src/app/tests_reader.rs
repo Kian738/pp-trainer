@@ -396,7 +396,7 @@ Danach
 
 #[test]
 fn closing_and_opening_the_script_comes_back_where_he_was_and_keeps_how_far_he_read() {
-    // a user: after leaving the script he never finds where he was.
+    // User report: after leaving the script he never finds where he was.
     let mut a = opened();
     let start = top(&a);
     for _ in 0..12 {
@@ -425,7 +425,7 @@ fn closing_and_opening_the_script_comes_back_where_he_was_and_keeps_how_far_he_r
 
 #[test]
 fn only_a_view_that_rested_counts_as_read() {
-    // a user: "wenn ich im Skript zu weit scrolle, denkt das Programm ich bin viel weiter als ich bin".
+    // User report: "wenn ich im Skript zu weit scrolle, denkt das Programm ich bin viel weiter als ich bin".
     let mut a = opened();
     let r = || a.reader.as_ref().unwrap();
     shot(&a, 110, 32);

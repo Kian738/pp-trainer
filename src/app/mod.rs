@@ -524,7 +524,7 @@ impl App {
         }
     }
 
-    /// Rewrites the session marker for a companion app.
+    /// Rewrites the session marker.
     fn touch(&mut self) {
         self.marker.updated = session::now();
         self.marker.example = (self.phase != Phase::Done).then(|| self.current().map(|e| e.name.clone())).flatten();

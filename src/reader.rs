@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// How long a screen must stay still to count as read. A fling or a scrollbar drag passes pages
-/// far faster, so landing somewhere by accident does not move the read mark (a user: "wenn ich im
+/// far faster, so landing somewhere by accident does not move the read mark (user report: "wenn ich im
 /// Skript zu weit scrolle, denkt das Programm ich bin viel weiter als ich bin").
 pub const DWELL: Duration = Duration::from_secs(4);
 

@@ -330,7 +330,7 @@ fn prefixed_styled(row: Line<'static>) -> Line<'static> {
 
 /// A grid; when it is too wide, the widest columns wrap their cells at word boundaries. Only a
 /// table whose words alone do not fit becomes one record per row. Cells are never cut.
-/// (a user at 04.06d: records repeat every header per row and do not read as a table.)
+/// (user report at 04.06d: records repeat every header per row and do not read as a table.)
 fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<(Line<'static>, Option<Action>)> {
     let cols = rows.iter().map(Vec::len).chain([header.len()]).max().unwrap_or(0);
     if cols == 0 {

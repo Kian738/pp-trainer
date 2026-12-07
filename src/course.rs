@@ -356,7 +356,7 @@ mod tests {
 
     #[test]
     fn credentials_never_show() {
-        assert_eq!(redact("fatal: unable to access 'https://user:s3cret@gitlab.lrz.de/ctpr/2026-27.git/': denied"), "fatal: unable to access 'https://gitlab.lrz.de/ctpr/2026-27.git/': denied");
+        assert_eq!(redact("fatal: unable to access 'https://anna:s3cret@gitlab.lrz.de/ctpr/2026-27.git/': denied"), "fatal: unable to access 'https://gitlab.lrz.de/ctpr/2026-27.git/': denied");
         assert_eq!(redact("https://gitlab.lrz.de/x"), "https://gitlab.lrz.de/x", "no @ means nothing to remove");
         assert_eq!(redact("nothing here"), "nothing here");
     }

@@ -1,5 +1,5 @@
-//! Session marker for a companion app: `<home>/session.json`, rewritten on start, on every grade and run,
-//! and on quit. a companion app can read it to know a PP session is running (and treat `updated` older
+//! Session marker: `<home>/session.json`, rewritten on start, on every grade and run,
+//! and on quit. Other tools (a study timer, a status bar) can read it to know pp is running (and treat `updated` older
 //! than ~15 min with `active: true` as a session that ended without a clean quit).
 
 use serde::Serialize;
@@ -74,7 +74,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn writes_json_notes_can_read() {
+    fn writes_json_other_tools_can_read() {
         let dir = std::env::temp_dir().join(format!("pp-trainer-marker-{}", std::process::id()));
         let sink = FileMarker::in_home(&dir);
         let m = Marker {
