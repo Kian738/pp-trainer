@@ -230,6 +230,154 @@ fn legacy(text: &str) -> Vec<Item> {
     out
 }
 
+/// A stretch of prose with one inline style (see the format doc, "Inline marks").
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Run {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    /// Explicit code (`` `…` ``): shown as code whatever the text looks like.
+    pub code: bool,
+}
+
+impl Run {
+    fn styled(text: String, bold: bool, italic: bool) -> Run {
+        Run { text, bold, italic, code: false }
+    }
+}
+
+/// Splits prose at its inline marks: `**bold**`, `*italic*`, `***both***`, `` `code` ``;
+/// `\*` and `` \` `` are the characters themselves. A `*` opens only before a non-space and not
+/// after a letter or digit, and closes only after a non-space and not before one, with a star run
+/// of the same length. So `*p`, `a * b` and `*p und *q` in prose stay plain, and text without
+/// marks is one plain run.
+pub fn runs(text: &str) -> Vec<Run> {
+    let mut out = Vec::new();
+    push_runs(text, false, false, &mut out);
+    let mut merged: Vec<Run> = Vec::new();
+    for r in out {
+        match merged.last_mut() {
+            Some(l) if (l.bold, l.italic, l.code) == (r.bold, r.italic, r.code) => l.text += &r.text,
+            _ => merged.push(r),
+        }
+    }
+    merged
+}
+
+/// The text without its marks (what the reader would copy or search).
+pub fn plain(text: &str) -> String {
+    runs(text).into_iter().map(|r| r.text).collect()
+}
+
+fn star_run(s: &str) -> usize {
+    s.bytes().take_while(|&b| b == b'*').count()
+}
+
+fn push_runs(text: &str, bold: bool, italic: bool, out: &mut Vec<Run>) {
+    let mut cur = String::new();
+    let mut i = 0;
+    let mut prev: Option<char> = None;
+    let flush = |cur: &mut String, out: &mut Vec<Run>| {
+        if !cur.is_empty() {
+            out.push(Run::styled(std::mem::take(cur), bold, italic));
+        }
+    };
+    while i < text.len() {
+        let rest = &text[i..];
+        let c = rest.chars().next().unwrap_or(' ');
+        if c == '\\' && (rest[1..].starts_with('*') || rest[1..].starts_with('`')) {
+            cur.push(rest.as_bytes()[1] as char);
+            i += 2;
+            prev = Some('*');
+            continue;
+        }
+        if c == '`'
+            && let Some((body, used)) = code_span(rest)
+        {
+            flush(&mut cur, out);
+            out.push(Run { text: body, bold, italic, code: true });
+            i += used;
+            prev = Some('`');
+            continue;
+        }
+        if c == '*' {
+            let n = star_run(rest);
+            let opens = (1..=3).contains(&n) && rest[n..].chars().next().is_some_and(|x| !x.is_whitespace() && x != '*') && !prev.is_some_and(char::is_alphanumeric);
+            if opens && let Some(close) = closer(&rest[n..], n) {
+                flush(&mut cur, out);
+                let (b, it) = (bold || n >= 2, italic || n != 2);
+                push_runs(&rest[n..n + close], b, it, out);
+                i += n + close + n;
+                prev = Some('*');
+                continue;
+            }
+            cur.push_str(&rest[..n]);
+            i += n;
+            prev = Some('*');
+            continue;
+        }
+        cur.push(c);
+        i += c.len_utf8();
+        prev = Some(c);
+    }
+    flush(&mut cur, out);
+}
+
+/// Body of a code span at the start of `s` (which starts with a backtick) and its length.
+fn code_span(s: &str) -> Option<(String, usize)> {
+    let mut body = String::new();
+    let mut i = 1;
+    while i < s.len() {
+        let rest = &s[i..];
+        if rest.starts_with("\\`") {
+            body.push('`');
+            i += 2;
+        } else if rest.starts_with('`') {
+            return (!body.is_empty()).then_some((body, i + 1));
+        } else {
+            let c = rest.chars().next()?;
+            body.push(c);
+            i += c.len_utf8();
+        }
+    }
+    None
+}
+
+/// Byte offset in `s` of the star run of exactly `n` that closes an opening of `n` stars.
+fn closer(s: &str, n: usize) -> Option<usize> {
+    let mut prev: Option<char> = None;
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let c = rest.chars().next()?;
+        if c == '\\' && (rest[1..].starts_with('*') || rest[1..].starts_with('`')) {
+            i += 2;
+            prev = Some('*');
+            continue;
+        }
+        if c == '`'
+            && let Some((_, used)) = code_span(rest)
+        {
+            i += used;
+            prev = Some('`');
+            continue;
+        }
+        if c == '*' {
+            let run = star_run(rest);
+            let after = rest[run..].chars().next();
+            if run == n && prev.is_some_and(|p| !p.is_whitespace()) && !after.is_some_and(char::is_alphanumeric) {
+                return Some(i);
+            }
+            i += run;
+            prev = Some('*');
+            continue;
+        }
+        prev = Some(c);
+        i += c.len_utf8();
+    }
+    None
+}
+
 /// `04.05a_main` → `04.05 a)`; a name without a letter stays as its number.
 pub fn label_of(id: &str) -> String {
     let head = id.split('_').next().unwrap_or(id);
@@ -329,6 +477,55 @@ mod tests {
             ]
         );
         assert!(!has_markup("Mit #include <stdio.h> und a | b"), "prose with # and | is not markup");
+    }
+
+    fn r(text: &str, bold: bool, italic: bool, code: bool) -> Run {
+        Run { text: text.into(), bold, italic, code }
+    }
+
+    #[test]
+    fn marks_make_runs() {
+        assert_eq!(runs("a **fett** b *kursiv* c `x+1` d"), [
+            r("a ", false, false, false),
+            r("fett", true, false, false),
+            r(" b ", false, false, false),
+            r("kursiv", false, true, false),
+            r(" c ", false, false, false),
+            r("x+1", false, false, true),
+            r(" d", false, false, false),
+        ]);
+        assert_eq!(runs("***beides***"), [r("beides", true, true, false)]);
+    }
+
+    #[test]
+    fn marks_nest() {
+        assert_eq!(runs("**a *b* c**"), [r("a ", true, false, false), r("b", true, true, false), r(" c", true, false, false)]);
+        assert_eq!(runs("*a **b** c*"), [r("a ", false, true, false), r("b", true, true, false), r(" c", false, true, false)]);
+        assert_eq!(runs("**`main`**"), [r("main", true, false, true)]);
+    }
+
+    /// C in prose is no emphasis: a pointer, a product, two dereferences, a lone star.
+    #[test]
+    fn c_stars_in_prose_stay_literal() {
+        for t in ["Zeiger *p zeigt", "a * b * c", "*p = *q;", "x*y*z", "int *p, *q;", "Ende *", "** x", "a ** b", "5*3 und 4*2"] {
+            assert_eq!(runs(t), [r(t, false, false, false)], "{t}");
+        }
+    }
+
+    #[test]
+    fn escapes_give_the_character() {
+        assert_eq!(runs(r"\*p und \`x\`"), [r("*p und `x`", false, false, false)]);
+        assert_eq!(runs(r"**\*p**"), [r("*p", true, false, false)]);
+        assert_eq!(runs(r"`a\`b`"), [r("a`b", false, false, true)]);
+        assert_eq!(runs(r"Pfad \\* x"), [r(r"Pfad \* x", false, false, false)], "an escaped backslash needs no escape of its own");
+        assert_eq!(runs(r"`*p`"), [r("*p", false, false, true)], "stars inside code are literal");
+        assert_eq!(plain("a **b** `c` \\*d"), "a b c *d");
+    }
+
+    #[test]
+    fn unmatched_marks_are_text() {
+        assert_eq!(runs("ein `Backtick"), [r("ein `Backtick", false, false, false)]);
+        assert_eq!(runs("**offen"), [r("**offen", false, false, false)]);
     }
 
     #[test]

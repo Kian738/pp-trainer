@@ -31,6 +31,7 @@ LABEL = re.compile(r"^(\d{2}\.\d{2}|\d{3})\s*([a-z])\)?$")
 TERMINAL = ".!?:;)”“\""
 FIG_FONTS = ("HelveticaNeue", "LMSans")
 WORDCH = "A-Za-zÀ-ɏ0-9_"
+MARK_BOLD, MARK_ITALIC, MARK_CODE = 1, 2, 4  # inline style bits of a character
 
 
 def log(*a):
@@ -117,6 +118,24 @@ class Span:
     @property
     def bold(self):
         return "Bold" in self.font
+
+    @property
+    def italic(self):
+        """TUMNeueHelvetica-Italic; the figure and maths fonts (HelveticaNeue, LM*, CM*) are no emphasis."""
+        return ("Italic" in self.font or "Oblique" in self.font) and not self.font.startswith(FIG_FONTS + ("CM",))
+
+    @property
+    def mono(self):
+        return "Menlo" in self.font or "Mono" in self.font or "Courier" in self.font
+
+    @property
+    def style(self):
+        """MARK_* bits of the span. Code wins: the PDF's Menlo-Bold is code, not bold text."""
+        if self.sup or self.figfont:
+            return 0
+        if self.mono:
+            return MARK_CODE
+        return (MARK_BOLD if self.bold else 0) | (MARK_ITALIC if self.italic else 0)
 
     @property
     def figfont(self):
@@ -291,7 +310,13 @@ def sup_text(t):
 
 
 def make_line(sp):
+    return make_styled_line(sp)[0]
+
+
+def make_styled_line(sp):
+    """-> (text, styles): the line's text, and one list of MARK_* bits per character."""
     out = ""
+    st = []
     prev = None
     for s in sorted(sp, key=lambda s: s.x0):
         t = sup_text(s.text) if s.sup else s.text
@@ -299,9 +324,27 @@ def make_line(sp):
             gap = s.x0 - prev.x1
             if gap > 1.2 and not out.endswith(" ") and not t.startswith(" "):
                 out += " "
+                st.append(0)
         out += t
+        st += [s.style] * len(t)
         prev = s
-    return re.sub(r"[ \t]+", " ", out).strip()
+    # re.sub(r"[ \t]+", " ", out).strip(), carried along the styles
+    text, styles = [], []
+    for ch, b in zip(out, st):
+        if ch in " \t" and text and text[-1] == " ":
+            continue
+        text.append(" " if ch in " \t" else ch)
+        styles.append(b)
+    return strip_styled("".join(text), styles)
+
+
+def strip_styled(text, styles, lead=None):
+    """`text.lstrip(lead).strip()`, carried along the styles (lead None: whitespace only)."""
+    a = len(text) - len(text.lstrip(lead))
+    text, styles = text[a:], styles[a:]
+    a = len(text) - len(text.lstrip())
+    b = len(text.rstrip())
+    return text[a:b], styles[a:b]
 
 
 def group_lines(spans):
@@ -324,7 +367,7 @@ def group_lines(spans):
         g["base"] = statistics.median([s.base for s in g["sp"] if not s.sup] or [g["base"]])
         g["x0"] = min(s.x0 for s in g["sp"])
         g["x1"] = max((s.x1 for s in g["sp"] if not s.sup), default=g["x0"])
-        g["text"] = make_line(g["sp"])
+        g["text"], g["styles"] = make_styled_line(g["sp"])
         vis = [s for s in g["sp"] if not s.sup and s.text.strip()]
         g["size"] = max((s.size for s in vis), default=10.9)
         g["first"] = min(g["sp"], key=lambda s: s.x0)
@@ -455,17 +498,19 @@ def parse_page(printed, doc, idx, figdefs, report):
             # own (a syntax line) stays apart like before
             cont_code = ln["mono"] and cur is not None and cur["k"] == "p" and not cur.get("end") and gap <= 21
             small = ln["size"] < 10.2 and not cont_code
+            sty = ln["styles"]
             is_bullet = txt.startswith("•")
             letter = re.match(r"^[a-z]\)(\s|$)", txt) is not None
             newpara = (cur is None or cur["k"] in ("h1", "h2", "h3") or gap > 21 or is_bullet or letter
                        or small != cur.get("small", False) or (cur.get("k") == "p" and cur.get("end")))
             if newpara:
                 flush()
-                cur = {"k": "bullet" if is_bullet else ("fn" if small else "p"), "lines": [], "y": ln["y0"],
+                cur = {"k": "bullet" if is_bullet else ("fn" if small else "p"), "lines": [], "styles": [], "y": ln["y0"],
                        "small": small, "indent": ln["x0"] - margin}
                 if is_bullet:
-                    txt = txt.lstrip("•").strip()
+                    txt, sty = strip_styled(txt, sty, "•")
             cur["lines"].append(txt)
+            cur["styles"].append(sty)
             if cur["k"] == "p" and re.search(r"[.:!?][”’)\"]?$", txt) and ln["x1"] < margin + 425 - 2 * 10.9:
                 cur["end"] = True
         prev_base = ln["base"]
@@ -489,29 +534,81 @@ def build_vocab(pages, extra_texts):
 
 
 def join_lines(lines, voc):
-    out = ""
-    for ln in lines:
-        ln = ln.strip()
+    return join_styled(lines, [[0] * len(l) for l in lines], voc)[0]
+
+
+def join_styled(lines, styles, voc):
+    """Joins wrapped lines (undoing hyphenation) -> (text, styles). The text never depends on styles."""
+    out, ost = "", []
+    for ln, st in zip(lines, styles):
+        ln, st = strip_styled(ln, st)
         if not out:
-            out = ln
+            out, ost = ln, st
             continue
         left = re.search(rf"([{WORDCH}\-]*[{WORDCH}])-$", out)
         right = re.match(rf"([{WORDCH}]+(?:-[{WORDCH}]+)*)", ln)
         if left and right:
             l, r = left.group(1), right.group(1)
             if r in ("und", "oder", "bzw", "sowie"):
-                out = out + " " + ln
+                out, ost = out + " " + ln, ost + [0] + st
             elif l + r in voc:
-                out = out[:-1] + ln
+                out, ost = out[:-1] + ln, ost[:-1] + st
             elif l + "-" + r in voc:
-                out = out + ln
+                out, ost = out + ln, ost + st
             elif r[0].isupper() or r[0].isdigit():
-                out = out + ln
+                out, ost = out + ln, ost + st
             else:
-                out = out[:-1] + ln
+                out, ost = out[:-1] + ln, ost[:-1] + st
         else:
-            out = out + " " + ln
-    return re.sub(r"\s+", " ", out).strip()
+            out, ost = out + " " + ln, ost + [0] + st
+    text, styles = [], []
+    for ch, b in zip(out, ost):
+        if ch.isspace():
+            if text and text[-1] != " ":
+                text.append(" ")
+                styles.append(b)
+            continue
+        text.append(ch)
+        styles.append(b)
+    return strip_styled("".join(text), styles)
+
+
+def esc_plain(t):
+    return t.replace("*", "\\*").replace("`", "\\`")
+
+
+def marked(text, styles):
+    """The text with inline marks: **bold**, *italic*, ***both***, `code` (docs/content-format.md).
+    Literal `*` and backticks are escaped. A star mark keeps its edges free of spaces and never
+    touches a letter or digit outside (the reader would not take it as a mark), so such a style
+    is dropped; two star marks never touch."""
+    n = len(text)
+    st = list(styles)
+    for i, ch in enumerate(text):  # a space between two characters of one style belongs to it
+        if ch == " " and 0 < i < n - 1 and st[i - 1] == st[i + 1]:
+            st[i] = st[i - 1]
+    out, closed, i = [], False, 0
+    while i < n:
+        j = i
+        while j < n and st[j] == st[i]:
+            j += 1
+        seg, s = text[i:j], st[i]
+        lead, trail = len(seg) - len(seg.lstrip()), len(seg.rstrip())
+        core = seg[lead:trail]
+        before = text[i + lead - 1] if i + lead > 0 else ""
+        after = text[i + trail] if i + trail < n else ""
+        code = bool(s & MARK_CODE)
+        ok = bool(s) and bool(core) and (code or not (before.isalnum() or after.isalnum() or (closed and lead == 0)))
+        if ok:
+            m = "`" if code else "*" * (2 * bool(s & MARK_BOLD) + bool(s & MARK_ITALIC))
+            body = core.replace("`", "\\`") if code else esc_plain(core)
+            out.append(seg[:lead] + m + body + m + seg[trail:])
+            closed = not code and trail == len(seg)
+        else:
+            out.append(esc_plain(seg))
+            closed = False
+        i = j
+    return "".join(out)
 
 
 def assemble(pages, voc, report):
@@ -522,7 +619,7 @@ def assemble(pages, voc, report):
         for bi, b in enumerate(p["blocks"]):
             k = b["k"]
             if k in ("p", "bullet", "fn"):
-                nb = {"k": k, "raw": b["lines"]}
+                nb = {"k": k, "raw": b["lines"], "styles": b["styles"]}
                 if bi == 0 and k in ("p", "bullet"):
                     prevb = out[-2] if len(out) >= 2 else None
                     if prevb and prevb["k"] in ("p", "bullet"):
@@ -536,6 +633,7 @@ def assemble(pages, voc, report):
                             cont = True
                         if cont:
                             prevb["raw"] = prevb["raw"] + b["lines"]
+                            prevb["styles"] = prevb["styles"] + b["styles"]
                             report["crosspage"].append(p["printed"])
                             continue
                 out.append(nb)
@@ -610,11 +708,11 @@ def render(blocks, voc, id_for_key):
             b["text"] = join_lines(b["raw"], voc)
             body = [{"h1": "# ", "h2": "## ", "h3": "### "}[k] + b["text"]]
         elif k in ("p", "fn"):
-            b["text"] = join_lines(b["raw"], voc)
-            body = [b["text"]]
+            b["text"], sty = join_styled(b["raw"], b["styles"], voc)
+            body = [marked(b["text"], sty)]
         elif k == "bullet":
-            b["text"] = join_lines(b["raw"], voc)
-            body = ["• " + b["text"]]
+            b["text"], sty = join_styled(b["raw"], b["styles"], voc)
+            body = ["• " + marked(b["text"], sty)]
         elif k == "table":
             body = table_md(b["rows"], voc)
         elif k == "fig":

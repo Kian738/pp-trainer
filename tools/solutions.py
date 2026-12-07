@@ -48,6 +48,8 @@ def blocks(text):
 
 
 def norm(b):
+    """A block for comparison: inline marks (**, *, `) and their escapes do not count."""
+    b = re.sub(r"\\([*`])|[*`]", lambda m: m.group(1) or "", b)
     return re.sub(r"\s+", " ", b).strip()
 
 

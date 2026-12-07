@@ -3,7 +3,7 @@
 
 use super::code::tok_style;
 use crate::highlight::{self, Tok};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use std::ops::Range;
 
@@ -156,6 +156,48 @@ fn merge(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
 /// The text as spans: `base` for prose, and for code the highlighter's colour of the token it
 /// starts in (identifiers in `IDENT`).
 pub fn spans(text: &str, base: Style) -> Vec<Span<'static>> {
+    if !text.contains(['*', '`']) {
+        return guessed(text, base);
+    }
+    let mut out = Vec::new();
+    for run in crate::markup::runs(text) {
+        let mut style = base;
+        if run.bold {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        if run.italic {
+            style = style.add_modifier(Modifier::ITALIC);
+        }
+        if run.code {
+            out.extend(marked_code(&run.text, style));
+        } else {
+            out.extend(guessed(&run.text, style));
+        }
+    }
+    out
+}
+
+/// Code the text says is code (a `` `…` `` mark): every part is code, coloured by token.
+fn marked_code(text: &str, base: Style) -> Vec<Span<'static>> {
+    let toks = highlight::line(text, &mut false);
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let tok = toks.iter().find(|(_, r)| r.contains(&at));
+        let end = tok.map_or(text.len(), |(_, r)| r.end.min(text.len()));
+        let end = if end > at { end } else { text.len() };
+        let style = match tok.map_or(Tok::Plain, |(t, _)| *t) {
+            Tok::Plain => Style::default().fg(IDENT),
+            t => tok_style(t),
+        };
+        out.push(Span::styled(text[at..end].to_string(), base.patch(style)));
+        at = end;
+    }
+    out
+}
+
+/// The spans of text without marks: code is guessed (see `code_ranges`).
+pub(super) fn guessed(text: &str, base: Style) -> Vec<Span<'static>> {
     let toks = highlight::line(text, &mut false);
     let code_style = |at: usize| {
         let tok = toks.iter().find(|(_, r)| r.contains(&at)).map_or(Tok::Plain, |(t, _)| *t);
@@ -250,6 +292,45 @@ mod tests {
         for t in ["…printf(…)…", "äöü&&ß", "Größe<stdio.h>…", "ä%dö", "…\\n…", "#…", "<…>", "&&", "||…", "…%", "\\", "#", "<"] {
             let joined: String = spans(t, Style::default()).iter().map(|s| s.content.to_string()).collect();
             assert_eq!(joined, t);
+        }
+    }
+
+    fn styled(t: &str) -> Vec<(String, bool, bool, Option<Color>)> {
+        spans(t, Style::default())
+            .into_iter()
+            .map(|s| (s.content.to_string(), s.style.add_modifier.contains(Modifier::BOLD), s.style.add_modifier.contains(Modifier::ITALIC), s.style.fg))
+            .collect()
+    }
+
+    #[test]
+    fn marks_render_bold_italic_and_code() {
+        let s = styled("Der **Zeiger** zeigt auf *irgendwas* und `x + 1`.");
+        assert_eq!(s[0], ("Der ".into(), false, false, None));
+        assert_eq!(s[1], ("Zeiger".into(), true, false, None));
+        assert_eq!(s[3], ("irgendwas".into(), false, true, None));
+        assert!(s.iter().any(|(t, b, i, c)| t == "x + " && !b && !i && *c == Some(IDENT)), "{s:?}");
+        assert!(s.iter().any(|(t, _, _, c)| t == "1" && c.is_some()), "tokens keep their colour: {s:?}");
+        let joined: String = s.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(joined, "Der Zeiger zeigt auf irgendwas und x + 1.", "marks are not shown");
+    }
+
+    /// An explicit mark wins over the guess; bold keeps the guess for what the mark leaves open.
+    #[test]
+    fn marked_code_is_code_even_when_it_does_not_look_like_it() {
+        assert_eq!(code("Der Wert `Zahl` und `p1`"), Vec::<&str>::new(), "the guess alone finds nothing here");
+        let s = styled("Der Wert `Zahl`");
+        assert_eq!(s.last().unwrap(), &("Zahl".to_string(), false, false, Some(IDENT)));
+        let s = styled("**nutze printf(x)**");
+        assert!(s.iter().all(|x| x.1), "bold throughout");
+        assert!(s.iter().any(|x| x.0 == "printf" && x.3.is_some()), "the guess still runs inside bold: {s:?}");
+    }
+
+    /// Text without marks renders as it always did, stars of C included.
+    #[test]
+    fn text_without_marks_is_unchanged() {
+        for t in ["Zeiger *p und *q, a * b", "char* bzw. void*", "x*y*z", "int *p = &x;"] {
+            let marked = spans(t, Style::default());
+            assert_eq!(marked, guessed(t, Style::default()), "{t}");
         }
     }
 

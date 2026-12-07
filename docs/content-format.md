@@ -67,3 +67,34 @@ only reports). Nothing of the Angabe text is changed.
   never in `task`; `explain` is shown only after a run.
 - `before`: the text between the previous example and `task` (often a whole earlier chapter).
   The task panel shows one line for it; a click opens the reader there.
+
+## Inline marks (prose, bullets, footnotes)
+Bold, italic and code of the PDF survive as a Markdown subset inside one line of prose, a
+bullet or a footnote. Headings, tables, listings and terminal boxes carry none.
+
+| Text | Meaning |
+|---|---|
+| `**x**` | bold |
+| `*x*` | italic |
+| `***x***` | bold and italic |
+| `` `x` `` | code (the PDF's Menlo font); literal inside, coloured like a listing |
+| `\*`, `` \` `` | a literal star or backtick; no other backslash is an escape |
+
+Marks nest (`**a *b* c**`). A mark never crosses a paragraph. The reader follows
+CommonMark's flanking rules so C in prose is never read as emphasis: a `*` opens only
+before a non-space and not right after a letter or digit, and closes only after a
+non-space and not right before a letter or digit, with a run of the same length. So
+`*p`, `a * b`, `x*y*z` and `5*3 und 4*2` stay literal; an unmatched mark is plain text.
+
+`extract.py` decides per span from the PDF font: bold = "Bold" in the font name; italic =
+italic flag or "Italic"/"Oblique" in the name (the figure and maths fonts excluded); code =
+Menlo, Courier or Mono. It merges adjacent spans of one style, keeps spaces outside the marks,
+and writes the mark only where the reader will take it as one: no mark inside a word (the
+reader does not parse intraword emphasis) and no two marks that touch. Literal `*` and
+backticks in prose are escaped.
+
+An explicit code mark wins over the reader's own guess of what looks like code
+(`inline.rs`); the guess still runs in text without a code mark. Text without any `*` or
+backtick renders exactly as before. Tables show their cells unmarked (the marks are
+stripped), so a column width never counts a mark. `markup::plain` returns a text without
+marks (for search and copy).

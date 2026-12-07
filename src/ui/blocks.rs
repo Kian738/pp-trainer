@@ -334,6 +334,10 @@ fn prefixed_styled(row: Line<'static>) -> Line<'static> {
 /// table whose words alone do not fit becomes one record per row. Cells are never cut.
 /// (user report at 04.06d: records repeat every header per row and do not read as a table.)
 fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<(Line<'static>, Option<Action>)> {
+    // Cells wrap by column width, which a mark would falsify: a table shows its text unmarked.
+    let header: Vec<String> = header.iter().map(|c| crate::markup::plain(c)).collect();
+    let rows: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(|c| crate::markup::plain(c)).collect()).collect();
+    let (header, rows) = (header.as_slice(), rows.as_slice());
     let cols = rows.iter().map(Vec::len).chain([header.len()]).max().unwrap_or(0);
     if cols == 0 {
         return Vec::new();
@@ -389,7 +393,7 @@ fn grid(header: &[String], rows: &[Vec<String>], widths: &[usize]) -> Vec<Line<'
                 for (text, w) in texts.iter().zip(widths) {
                     let pad = w.saturating_sub(text.width());
                     spans.push(Span::styled(" ", style));
-                    spans.extend(inline::spans(text, style));
+                    spans.extend(inline::guessed(text, style));
                     spans.push(Span::styled(" ".repeat(pad + 1), style));
                     spans.push(Span::styled("│", dim()));
                 }
@@ -429,7 +433,7 @@ fn records(header: &[String], rows: &[Vec<String>], cols: usize, width: usize) -
             let lead = if key.is_empty() { String::new() } else { format!("{key}: ") };
             let hang = lead.width().min(width / 2);
             let mut spans = vec![Span::styled(lead, dim())];
-            spans.extend(inline::spans(value, Style::default()));
+            spans.extend(inline::guessed(value, Style::default()));
             let line = Line::from(spans);
             out.extend(wrap_hanging(line, width, width.saturating_sub(hang).max(1)).into_iter().enumerate().map(|(k, l)| if k == 0 { l } else { prefixed_spaces(hang, l) }));
         }
