@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from extract import wrap_gap  # noqa: E402
+from extract import errata, wrap_gap  # noqa: E402
 
 FULL = 'printf("Diese Zeile ist von der nächsten durch ein Newline-Zeichen (\\"\\'
 
@@ -23,6 +23,11 @@ class WrapGap(unittest.TestCase):
 
     def test_a_short_row_broke_at_a_dropped_space(self):
         self.assertEqual(wrap_gap("warning: initializing 'int *'", "    with an ex-", 76), " ")
+
+    def test_errata_fix_a_typo_of_the_script_only_in_its_example(self):
+        wrong = 'Doppelbackslashs ("\\\\")vor.'
+        self.assertEqual(errata("04.07c_escaping", wrong), 'Doppelbackslashs ("\\\\") vor.')
+        self.assertEqual(errata("04.07b_escaping", wrong), wrong)
 
 
 if __name__ == "__main__":

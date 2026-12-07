@@ -219,6 +219,19 @@ def fill_box(box, spans):
     return taken
 
 
+# typos of the script itself, proven by its Lösung: (id, wrong, right). Applied to the task text.
+ERRATA = [
+    ("04.07c_escaping", '("\\\\")vor.', '("\\\\") vor.'),  # Lösung: "\\") vor.\\n"
+]
+
+
+def errata(ex_id, text):
+    for i, wrong, right in ERRATA:
+        if i == ex_id:
+            text = text.replace(wrong, right)
+    return text
+
+
 WRAP_INDENT = 4  # a wrapped listing row continues 4 columns in
 
 
@@ -1058,7 +1071,7 @@ def main():
             r = seg.get(i)
             if not r:
                 continue
-            d["task"] = r["task"]
+            d["task"] = errata(i, r["task"])
             d["explain"] = r.get("explain", "")
             d["line"] = r["line"]
             if "before" in r:
