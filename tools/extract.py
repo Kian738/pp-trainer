@@ -53,7 +53,8 @@ def load_pdfs(pdfdir, kind="Angabe"):
     ("Angabe" or "Lösung"): the lecture versions of the script differ in layout."""
     pages = {}
     order = []
-    for f in sorted(glob.glob(os.path.join(pdfdir, "*.pdf"))):
+    # Case-insensitive on every OS: glob is case-sensitive off Windows, the setup counts ".PDF".
+    for f in sorted(os.path.join(pdfdir, n) for n in os.listdir(pdfdir) if n.lower().endswith(".pdf")):
         name = unicodedata.normalize("NFC", os.path.basename(f))
         first = first_page(name)
         if first is None or kind not in name:

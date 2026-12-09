@@ -54,7 +54,7 @@ pub fn protocol_choice(env: &Env, query: Option<&Query>) -> Option<Graphics> {
     }
     match env.term_program.as_deref() {
         Some("iTerm.app" | "WezTerm") => return Some(Graphics::Iterm2),
-        Some("kitty") => return Some(Graphics::Kitty),
+        Some("kitty" | "ghostty") => return Some(Graphics::Kitty),
         _ => {}
     }
     if env.kitty_window {
@@ -98,6 +98,7 @@ mod tests {
         assert_eq!(protocol_choice(&env(false, Some("iTerm.app")), None), Some(Graphics::Iterm2));
         assert_eq!(protocol_choice(&env(false, Some("WezTerm")), None), Some(Graphics::Iterm2));
         assert_eq!(protocol_choice(&env(false, Some("kitty")), None), Some(Graphics::Kitty));
+        assert_eq!(protocol_choice(&env(false, Some("ghostty")), None), Some(Graphics::Kitty), "Ghostty speaks the kitty protocol");
         assert_eq!(protocol_choice(&env(false, Some("Apple_Terminal")), None), None);
         assert_eq!(protocol_choice(&env(false, None), None), None);
     }

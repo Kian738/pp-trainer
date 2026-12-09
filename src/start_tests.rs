@@ -146,3 +146,66 @@ fn a_typed_slash_is_not_a_dropped_root_folder() {
     assert_eq!(st.typed, "/");
     assert_eq!(st.note, None);
 }
+
+#[test]
+fn a_tilde_path_is_the_course_under_home() {
+    let home = tmp("tilde-home");
+    fs::create_dir_all(home.join("Programmierpraktikum").join("04.01a_x")).unwrap();
+    for typed in ["~/Programmierpraktikum", r"~\Programmierpraktikum", "\"~/Programmierpraktikum\""] {
+        assert_eq!(classify(&path_in(typed, Some(&home))), Kind::Course, "{typed}");
+    }
+    assert_eq!(path_in("~", Some(&home)), home);
+}
+
+#[test]
+fn a_mac_drop_with_backslash_escaped_spaces_is_found() {
+    let d = course_dir("My Kurs");
+    let escaped = d.display().to_string().replace(' ', r"\ ");
+    assert_ne!(escaped, d.display().to_string());
+    assert_eq!(classify(&path_in(&escaped, None)), Kind::Course);
+    assert_eq!(path_in(r"Z:/gibt/es\ nicht", None), PathBuf::from(r"Z:/gibt/es\ nicht"), "unchanged when nothing exists");
+}
+
+#[test]
+fn ctrl_backspace_removes_one_segment_or_word() {
+    let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
+    let t = Instant::now();
+    burst(&mut st, "C:/Users/karim", t);
+    st.on_key(Key::DeleteWord, t);
+    assert_eq!(st.typed, "C:/Users/");
+    st.on_key(Key::DeleteWord, t);
+    assert_eq!(st.typed, "C:/", "a trailing separator goes with its segment");
+    let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
+    burst(&mut st, r"C:\a\b", t);
+    st.on_key(Key::DeleteWord, t);
+    assert_eq!(st.typed, r"C:\a\");
+    let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
+    burst(&mut st, "ein zwei", t);
+    st.on_key(Key::DeleteWord, t);
+    assert_eq!(st.typed, "ein ");
+}
+
+#[test]
+fn a_paste_replaces_the_half_typed_text() {
+    let dir = course_dir("paste-clears");
+    let mut st = Start::new(PathBuf::from("/default"), None, Script::Present);
+    burst(&mut st, "abc", Instant::now());
+    assert_eq!(st.dropped(&dir.display().to_string()), Step::Open(dir.clone()));
+    assert!(st.typed.is_empty(), "stale typed text survives a paste: {:?}", st.typed);
+    let mut st = Start::new(PathBuf::from("/default"), None, Script::Missing);
+    burst(&mut st, "abc", Instant::now());
+    st.dropped(&dir.display().to_string());
+    assert_ne!(st.on_key(Key::Enter, Instant::now()), Step::Stay);
+    assert!(st.note.is_none(), "Enter must not report the stale text");
+}
+
+#[test]
+fn a_non_empty_clone_target_is_named_not_blamed_on_the_login() {
+    let d = tmp("clone-full");
+    assert_eq!(clone_blocker(&d), None, "an empty folder is fine");
+    assert_eq!(clone_blocker(&d.join("not-there-yet")), None);
+    fs::write(d.join("notes.txt"), b"x").unwrap();
+    let msg = clone_blocker(&d).expect("blocked");
+    assert!(msg.starts_with("Ordner nicht leer"), "{msg}");
+    assert!(!msg.contains("Anmeldung"));
+}

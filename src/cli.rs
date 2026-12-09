@@ -7,12 +7,32 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "Aufruf: pp <Kursordner>";
 
+/// The user's home folder as the shell would say it.
+pub fn user_home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// A leading `~`, `~/` or `~\` is the home folder (cmd and PowerShell do not expand it, and a
+/// path typed on the setup screen never saw a shell). Everything else is left as it is.
+pub fn expand_tilde(text: &str, home: Option<&Path>) -> PathBuf {
+    let rest = match text.strip_prefix('~') {
+        Some("") => Some(""),
+        Some(r) => r.strip_prefix(['/', '\\']),
+        None => None,
+    };
+    match (rest, home) {
+        (Some(rest), Some(h)) => if rest.is_empty() { h.to_path_buf() } else { h.join(rest) },
+        _ => PathBuf::from(text),
+    }
+}
+
 /// The course folder: the argument, else the current folder (or its parent, when he starts pp
 /// inside an example), else the one from last time, else the default clone folder. Errors name
 /// the path as he typed it.
 pub fn find_root(arg: Option<&str>, cwd: &Path, last: Option<PathBuf>, default: Option<PathBuf>) -> Result<PathBuf, String> {
     if let Some(given) = arg {
-        let path = Path::new(given);
+        let expanded = expand_tilde(given, user_home().as_deref());
+        let path = expanded.as_path();
         if !path.is_dir() {
             return Err(format!("Ordner nicht gefunden: {given}"));
         }
@@ -70,6 +90,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_leading_tilde_is_the_home_folder() {
+        let h = Path::new("/home/k");
+        assert_eq!(expand_tilde("~", Some(h)), h);
+        assert_eq!(expand_tilde("~/pp/kurs", Some(h)), h.join("pp/kurs"));
+        assert_eq!(expand_tilde("~\\pp", Some(h)), h.join("pp"));
+        assert_eq!(expand_tilde("~other/x", Some(h)), PathBuf::from("~other/x"), "only the bare tilde");
+        assert_eq!(expand_tilde("a/~/b", Some(h)), PathBuf::from("a/~/b"));
+        assert_eq!(expand_tilde("~/x", None), PathBuf::from("~/x"));
     }
 
     #[test]

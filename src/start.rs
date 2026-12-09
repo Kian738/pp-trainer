@@ -86,9 +86,57 @@ pub enum Step {
 /// The folder in a dropped or typed path: trimmed, quotes Windows Terminal puts around a path
 /// with spaces removed.
 pub fn path_of(text: &str) -> PathBuf {
+    path_in(text, crate::cli::user_home().as_deref())
+}
+
+/// `path_of` with the home folder given. A leading `~` is the home folder; a Mac terminal pastes
+/// a dropped path with backslashes before spaces and quotes (`My\ Kurs`), which are removed when
+/// the path only exists without them.
+pub fn path_in(text: &str, home: Option<&Path>) -> PathBuf {
     let t = text.trim();
     let t = t.strip_prefix("& ").unwrap_or(t).trim();
-    PathBuf::from(t.trim_matches(|c| c == '"' || c == '\''))
+    let t = t.trim_matches(|c| c == '"' || c == '\'');
+    let p = crate::cli::expand_tilde(t, home);
+    if p.exists() {
+        return p;
+    }
+    let plain = unescape(t);
+    if plain != t {
+        let q = crate::cli::expand_tilde(&plain, home);
+        if q.exists() {
+            return q;
+        }
+    }
+    p
+}
+
+/// Removes the backslash in front of a space, quote or bracket (shell escapes).
+fn unescape(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut it = t.chars().peekable();
+    while let Some(c) = it.next() {
+        match it.peek() {
+            Some(n) if c == '\\' && " '\"()[]{}&;!#$,".contains(*n) => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Ctrl+Backspace on a typed path: the last segment (back to the previous `/` or `\`), or the
+/// last word when there is no separator. A trailing separator goes with the segment before it.
+fn delete_segment(typed: &mut String) {
+    let is_sep = |c: char| c == '/' || c == '\\';
+    let end = typed.trim_end().len();
+    typed.truncate(end);
+    while typed.ends_with(is_sep) {
+        typed.pop();
+    }
+    let cut = match typed.rfind(is_sep) {
+        Some(i) => i + 1,
+        None => typed.rfind(char::is_whitespace).map_or(0, |i| i + 1),
+    };
+    typed.truncate(cut);
 }
 
 pub fn classify(p: &Path) -> Kind {
@@ -153,7 +201,13 @@ impl Start {
                 self.burst = false;
                 Step::Stay
             }
-            Key::DeleteWord | Key::Menu => {
+            Key::DeleteWord => {
+                delete_segment(&mut self.typed);
+                self.burst = false;
+                self.note = None;
+                Step::Stay
+            }
+            Key::Menu => {
                 self.typed.clear();
                 self.note = None;
                 Step::Stay
@@ -190,6 +244,8 @@ impl Start {
     /// A folder arrived (dropped, pasted or typed and confirmed).
     pub fn dropped(&mut self, text: &str) -> Step {
         self.burst = false;
+        // What he typed before is replaced, or the next Enter would take the stale text.
+        self.typed.clear();
         let p = path_of(text);
         match classify(&p) {
             Kind::Course if self.course == Course::Cloning => {
@@ -264,11 +320,20 @@ fn restore() {
     ratatui::restore();
 }
 
+/// git refuses a folder that has files in it; that is not a login problem, so say so up front.
+fn clone_blocker(dir: &Path) -> Option<String> {
+    let has_files = std::fs::read_dir(dir).is_ok_and(|mut rd| rd.next().is_some());
+    has_files.then(|| format!("Ordner nicht leer: {} · leeren oder einen anderen Ordner hineinziehen", dir.display()))
+}
+
 /// Clones in the plain terminal, so git can ask for the GitLab login (LRZ asks for user name and
 /// password or token) and the system's credential store (Keychain, Credential Manager) keeps it
 /// for the updates later. In the background, with its prompt off, the clone failed on every
 /// machine without a stored login (user report, macOS).
 fn clone_here(dir: &Path) -> Result<(), String> {
+    if let Some(msg) = clone_blocker(dir) {
+        return Err(msg);
+    }
     println!("
 Kurs klonen nach {}", dir.display());
     println!("gitlab.lrz.de fragt nach Benutzername und Passwort (oder Access-Token); das System merkt sie sich.

@@ -65,9 +65,17 @@ def candidates(roots):
 def find_pdfs(roots, need):
     """The first folder whose Angabe and Lösung PDFs both cover the pages in `need`."""
     for d in candidates(roots):
-        if all(need <= set(extract.load_pdfs(d, k)[0]) for k in KINDS):
-            return d
+        try:
+            if all(need <= set(extract.load_pdfs(d, k)[0]) for k in KINDS):
+                return d
+        except (OSError, RuntimeError, ValueError):
+            continue  # a damaged or password-protected PDF only rules out its own folder
     return None
+
+
+def miss_message(lo, hi, roots):
+    """The line for pp when nothing matched: names the folders that were really searched."""
+    return f"Keine Skript-PDFs gefunden: Angabe und Lösung, S. {lo} bis {hi}, in {', '.join(roots)}."
 
 
 def write_skeleton(skel, folder):
@@ -138,9 +146,10 @@ def main():
     with open(a.skeleton, encoding="utf-8") as fh:
         skel = json.load(fh)
     lo, hi = skel["pages"]
-    pdfs = find_pdfs(a.pdfs or known_folders(), set(range(lo, hi + 1)))
+    roots = a.pdfs or known_folders()
+    pdfs = find_pdfs(roots, set(range(lo, hi + 1)))
     if not pdfs:
-        print(f"Keine Skript-PDFs gefunden: Angabe und Lösung, S. {lo} bis {hi}, in Downloads.")
+        print(miss_message(lo, hi, roots))
         return 2
     out = os.path.abspath(a.out)
     work = out + ".import"
