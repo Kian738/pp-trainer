@@ -550,6 +550,8 @@ mod tests;
 #[cfg(test)]
 mod tests_ux;
 #[cfg(test)]
+mod tests_enter;
+#[cfg(test)]
 mod tests_list;
 #[cfg(test)]
 mod tests_files;

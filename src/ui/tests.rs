@@ -91,7 +91,7 @@ fn predict_screen() {
 fn result_screen_with_a_wrong_word_and_a_warning() {
     let mut a = app();
     typed(&mut a, "b: 255");
-    let w = Diag { kind: Kind::Warning, line: 5, col: 11, message: "overflow in conversion".into(), flag: Some("-Woverflow".into()) };
+    let w = Diag { kind: Kind::Warning, line: 5, col: 11, message: "overflow in conversion".into(), file: String::new(), flag: Some("-Woverflow".into()) };
     answer(&mut a, "b: 4294967295\n", vec![w]);
     // Tall enough for the whole result: the output pane holds at most 40 % of the code column.
     let (s, hits) = render(&a, 120, 40);

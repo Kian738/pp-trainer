@@ -9,6 +9,9 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diag {
     pub kind: Kind,
+    /// The file name gcc named (no folders); empty when unknown. An error in a header is not
+    /// a place in the example's `p.c`.
+    pub file: String,
     pub line: usize,
     pub col: usize,
     pub message: String,
@@ -25,7 +28,7 @@ pub fn parse(stderr: &str) -> Vec<Diag> {
             .into_iter()
             .find_map(|(tag, kind)| line.find(tag).map(|i| (i, tag, kind)));
         let Some((i, tag, kind)) = found else { continue };
-        let Some((ln, col)) = position(&line[..i]) else { continue };
+        let Some((file, ln, col)) = position(&line[..i]) else { continue };
         let mut message = line[i + tag.len()..].trim().to_string();
         let mut flag = None;
         if message.ends_with(']')
@@ -35,7 +38,7 @@ pub fn parse(stderr: &str) -> Vec<Diag> {
             message.truncate(open);
         }
         // gcc prints some warnings twice (once per pass); absolute paths are noise.
-        let d = Diag { kind, line: ln, col, message: crate::present::strip_paths(&message), flag };
+        let d = Diag { kind, file, line: ln, col, message: crate::present::strip_paths(&message), flag };
         if !out.contains(&d) {
             out.push(d);
         }
@@ -44,12 +47,13 @@ pub fn parse(stderr: &str) -> Vec<Diag> {
 }
 
 /// `<path>:<line>:<col>` at the end of `prefix`. The path may itself contain `:` (drive letters).
-fn position(prefix: &str) -> Option<(usize, usize)> {
+fn position(prefix: &str) -> Option<(String, usize, usize)> {
     let mut parts = prefix.rsplitn(3, ':');
     let col = parts.next()?.parse().ok()?;
     let line = parts.next()?.parse().ok()?;
-    parts.next()?;
-    Some((line, col))
+    let path = parts.next()?;
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    Some((file.to_string(), line, col))
 }
 
 /// What to tell him when the build failed because there is no `main`: an empty file, or a link

@@ -11,7 +11,7 @@ use ratatui::backend::TestBackend;
 use ratatui::style::Modifier;
 
 fn diag(kind: Kind, line: usize, col: usize, message: &str) -> Diag {
-    Diag { kind, line, col, message: message.into(), flag: None }
+    Diag { kind, line, col, message: message.into(), file: String::new(), flag: None }
 }
 
 /// A build that failed with a warning on line 1 and errors on lines 3 and 4.

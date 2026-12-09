@@ -282,10 +282,10 @@ fn enter_fills_the_slots_line_by_line_and_runs_on_the_last() {
 }
 
 #[test]
-fn enter_or_right_while_running_is_applied_with_the_result() {
+fn right_while_running_is_applied_with_the_result() {
     let mut r = rig();
     r.app.goto(1);
-    for key in [Key::Enter, Key::Right] {
+    for key in [Key::Right, Key::Right] {
         r.app.goto(1);
         let fx = no_prebuilds(r.app.on_key(Key::Enter));
         let [Effect::Run(job)] = fx.as_slice() else { panic!("{fx:?}") };

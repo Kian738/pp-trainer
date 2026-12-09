@@ -25,8 +25,12 @@ pub fn wrap_hanging(line: Line<'static>, first: usize, rest: usize) -> Vec<Line<
     let mut row: Vec<(char, Style)> = Vec::new();
     let mut used = 0;
     for cell in cells {
-        let w = cell_width(cell.0);
         let width = if rows.is_empty() { first } else { rest };
+        // A cell wider than the row (a wide character in a one-column row) becomes a `…`.
+        let (cell, w) = match cell_width(cell.0) {
+            w if w > width.max(1) => (('…', cell.1), 1),
+            w => (cell, w),
+        };
         if used + w > width && !row.is_empty() {
             // Carry the unfinished word to the next row when the row has a space to break at.
             let indent = row.iter().position(|c| c.0 != ' ');
@@ -159,5 +163,19 @@ mod tests {
         let fits = clip_spans(vec![Span::raw("abc")], 3);
         assert_eq!(fits.len(), 1);
         assert!(clip_spans(vec![Span::raw("abc")], 0).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod wide_tests {
+    use super::*;
+
+    #[test]
+    fn a_wide_character_never_makes_a_row_wider_than_the_width() {
+        for width in [1, 2, 3] {
+            for l in wrap_line(Line::from("日x本y"), width) {
+                assert!(l.width() <= width, "row wider than {width} columns: {l:?}");
+            }
+        }
     }
 }

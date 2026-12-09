@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn repeated_warnings_are_shown_once() {
-        let w = Diag { kind: Kind::Warning, line: 3, col: 1, message: "unused".into(), flag: Some("-Wunused".into()) };
+        let w = Diag { kind: Kind::Warning, line: 3, col: 1, message: "unused".into(), file: String::new(), flag: Some("-Wunused".into()) };
         let mut l = Vec::new();
         compiler(&mut l, &mut Vec::new(), false, &[w.clone(), w.clone(), Diag { col: 9, ..w.clone() }]);
         assert_eq!(text(&l), ["Compiler · 1 Warnung", "Z. 3  unused  -Wunused"], "same line and message, other column: one");
@@ -440,7 +440,7 @@ mod tests {
     /// The warnings are apart from the output and dim; of several only the first until a click.
     #[test]
     fn several_warnings_fold_into_the_compiler_row_and_a_click_opens_them() {
-        let w = Diag { kind: Kind::Warning, line: 3, col: 1, message: "unused".into(), flag: None };
+        let w = Diag { kind: Kind::Warning, line: 3, col: 1, message: "unused".into(), file: String::new(), flag: None };
         let all = [w.clone(), Diag { line: 7, message: "overflow".into(), ..w.clone() }];
         let (mut l, mut acts) = (vec![Line::from("x")], Vec::new());
         compiler(&mut l, &mut acts, false, &all);

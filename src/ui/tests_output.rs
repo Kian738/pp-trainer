@@ -40,7 +40,7 @@ fn region(s: &str, r: Rect) -> String {
 }
 
 fn diag(kind: Kind, line: usize, message: &str) -> Diag {
-    Diag { kind, line, col: 1, message: message.into(), flag: None }
+    Diag { kind, line, col: 1, message: message.into(), file: String::new(), flag: None }
 }
 
 #[test]

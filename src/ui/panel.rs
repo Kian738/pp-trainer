@@ -332,10 +332,25 @@ fn field(text: &str, cursor: usize, slots: usize) -> (Vec<Option<String>>, usize
 
 /// The part of `text` that fits `width`, scrolled so the cursor stays visible.
 fn visible(text: &str, cursor: usize, width: usize) -> (String, usize) {
+    use unicode_width::UnicodeWidthChar;
+    let cols = |c: &char| c.width().unwrap_or(0);
     let chars: Vec<char> = text.chars().collect();
     let width = width.max(1);
-    let start = (cursor + 1).saturating_sub(width);
-    (chars[start..chars.len().min(start + width)].iter().collect(), cursor - start)
+    // Columns, not chars: a wide character takes two. The cursor's own cell must stay inside.
+    let mut start = 0;
+    while start < cursor && chars[start..cursor].iter().map(cols).sum::<usize>() >= width {
+        start += 1;
+    }
+    let mut shown = String::new();
+    let mut used = 0;
+    for c in &chars[start..] {
+        if used + cols(c) > width {
+            break;
+        }
+        used += cols(c);
+        shown.push(*c);
+    }
+    (shown, chars[start..cursor].iter().map(cols).sum())
 }
 
 /// Nothing new and nothing open, or nothing at all.
@@ -376,5 +391,25 @@ mod tests {
         assert_eq!(visible("abcdefgh", 8, 4), ("fgh".into(), 3));
         assert_eq!(visible("abcdefgh", 2, 4), ("abcd".into(), 2));
         assert_eq!(visible("äöü", 1, 2), ("äö".into(), 1));
+    }
+}
+
+#[cfg(test)]
+mod field_width_tests {
+    use super::*;
+
+    #[test]
+    fn the_cursor_column_counts_display_columns() {
+        assert_eq!(visible("日本", 2, 10), ("日本".to_string(), 4));
+        assert_eq!(visible("a日", 1, 10).1, 1);
+    }
+
+    #[test]
+    fn a_long_wide_text_scrolls_by_columns_and_keeps_the_cursor_inside() {
+        let (shown, x) = visible("日本語日本語", 6, 5);
+        assert!(x < 5, "cursor cell inside the field: {x}");
+        assert!(unicode_width::UnicodeWidthStr::width(shown.as_str()) <= 5, "{shown}");
+        let (_, x) = visible("abcdefgh", 8, 5);
+        assert_eq!(x, 4, "narrow text behaves as before");
     }
 }

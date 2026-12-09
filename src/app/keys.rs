@@ -130,6 +130,7 @@ impl App {
     /// The file in the editor, at the gap if it has one.
     /// The editor at `line` of the current file (1-based). The hint answers before it comes up.
     pub(crate) fn edit_at(&mut self, line: usize) -> Vec<Effect> {
+        self.auto_edit = false;
         match self.current_path() {
             Some(path) => {
                 let file = self.file_name().unwrap_or("p.c").to_string();
@@ -146,10 +147,15 @@ impl App {
         if self.phase != Phase::Result || self.kind() == crate::kind::Kind::CompileError {
             return None;
         }
-        crate::ui::result::first_error(&self.result()?.outcome).map(|d| d.line)
+        let d = crate::ui::result::first_error(&self.result()?.outcome)?;
+        // An error in a header (pp.h:9) is not a line of the file in the editor.
+        let here = self.file_name().unwrap_or("p.c");
+        (d.file.is_empty() || d.file == here).then_some(d.line)
     }
 
     fn edit(&mut self) -> Vec<Effect> {
+        // This visit's automatic open must not follow: Enter before the probe answered opened twice.
+        self.auto_edit = false;
         match self.current_path() {
             Some(path) => {
                 // Enter must answer at once: the editor takes a moment to come up.
@@ -227,11 +233,13 @@ impl App {
                 Key::Right => self.weiter(),
                 // Typing again starts a new prediction for an experiment (not for a write task).
                 Key::Char(c) if !self.is_write() => {
+                    self.drop_result();
                     self.input.clear();
                     self.input.insert(c);
                     self.phase = Phase::Predict;
                 }
                 Key::Backspace | Key::DeleteWord if !self.is_write() => {
+                    self.drop_result();
                     self.phase = Phase::Predict;
                     self.input.end();
                 }
@@ -240,7 +248,9 @@ impl App {
             // The run is going: typing would change nothing it is compared to. "weiter" is kept
             // and applied the moment the result is in; "nochmal" waits for the result.
             Phase::Running => {
-                if matches!(key, Key::Enter | Key::Right) {
+                // Only → is kept: a second Enter (double tap) must not skip the result he has
+                // not seen yet.
+                if key == Key::Right {
                     self.queued = true;
                 }
             }
@@ -268,6 +278,15 @@ impl App {
             },
         }
         vec![]
+    }
+
+    /// A new guess was started: the result of the old one no longer counts for this visit.
+    fn drop_result(&mut self) {
+        if self.kind() == crate::kind::Kind::Chain {
+            self.results.clear();
+        } else if let Some(f) = self.file_name().map(str::to_string) {
+            self.results.remove(&f);
+        }
     }
 
     /// → before a result: on to the next example; what was not checked counts as skipped.
