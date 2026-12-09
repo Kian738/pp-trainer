@@ -35,6 +35,7 @@ pub mod start;
 pub mod state;
 pub mod term;
 pub mod tips;
+pub mod update;
 pub mod ui;
 pub mod variant;
 pub mod watch;

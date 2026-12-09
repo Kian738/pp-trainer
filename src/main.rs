@@ -42,6 +42,7 @@ fn run() -> Result<(), String> {
     if matches!(arg.as_deref(), Some("-h" | "--help")) {
         println!("pp [Kursordner]   Ordner mit den Beispielen (04.05a_…). Ohne Angabe: aktueller Ordner oder der letzte.");
         println!("PP_CC=<gcc>       anderer Compiler   PP_CONTENT=<Ordner>  Aufgabentexte   PP_NO_MOUSE=1  Maus aus");
+        println!("PP_NO_UPDATE=1    keine automatischen Updates (sonst einmal am Tag, im Hintergrund)");
         return Ok(());
     }
     let home = state::home();
@@ -53,6 +54,8 @@ fn run() -> Result<(), String> {
     let import_to = pp::import::target(&dirs);
     // A content.zip next to pp (or here) fills the content folder before anything reads it.
     let exe = std::env::current_exe().ok();
+    // The daily update check starts in the background; an update put in place last time is told once.
+    let updated = pp::update::real::at_start(&home, exe.as_deref());
     let bundled = import_to.as_deref().and_then(|dest| Some(pp::bundle::install(&pp::bundle::find(exe.as_deref(), &cwd)?, dest)));
     let setup_importer = importer.clone().zip(import_to.clone());
     let has_script = pp::content::ContentSource::script(&FsContent { dirs: dirs.clone() }).is_some();
@@ -96,6 +99,9 @@ fn run() -> Result<(), String> {
         Some(Ok(pp::bundle::Outcome::Installed { tasks, .. })) => app.notify(format!("✓ {tasks} Aufgabentexte aus {} übernommen", pp::bundle::NAME), 6),
         Some(Err(e)) => app.notify(format!("✗ {e}"), 10),
         _ => {}
+    }
+    if let Some(news) = updated {
+        app.notify(format!("✓ {news}"), 8);
     }
     let term_name = std::env::var("TERM").ok();
     app.still = ui::still(std::env::var_os("NO_COLOR").is_some(), term_name.as_deref(), std::env::var_os("PP_REDUCED_MOTION").is_some());

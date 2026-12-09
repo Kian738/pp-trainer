@@ -81,6 +81,12 @@ Environment: `PP_CC` (compiler, default gcc), `PP_CONTENT` (content folder, trie
 exit), `PP_TRAINER_HOME`, `PP_REDUCED_MOTION=1` (the pulsing "wartet" dot stays still; also
 still with `NO_COLOR` or `TERM=dumb`).
 
+Updates: once a day pp asks GitHub in the background for the latest release (5 s timeout,
+silent offline). A newer one is downloaded for this platform and put in place of `pp`, and of
+`pp-import` when it sits next to pp; the next start says "Aktualisiert auf x.y.z" in the footer.
+On Windows the running exe is renamed to `pp.exe.old` and removed on the next start. Builds in
+a cargo `target` folder and `cargo install` copies are never touched. `PP_NO_UPDATE=1` turns it off.
+
 ## Files
 
 Nothing is written into the course repo. Everything lives in `%USERPROFILE%\.pp-trainer`
@@ -88,6 +94,7 @@ Nothing is written into the course repo. Everything lives in `%USERPROFILE%\.pp-
 
 - `state.json` — cards (seen, last result: done or open), the last example and course folder. Old files with `round` and `due` still load.
 - `build/` — the compiled programs.
+- `update.json` — the day of the last update check and a just-installed version to announce.
 - `backup/<example>/<file>.<unix time>` (`-2`, `-3` … within one second) — the text of a write task before *von vorn* (Strg+R).
 - `session.json` — the session marker below.
 
