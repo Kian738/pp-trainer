@@ -56,6 +56,24 @@ pub fn onto_background(img: &mut RgbaImage, bg: [u8; 3]) {
     }
 }
 
+/// An image with any transparency composited onto opaque white paper. Used when the terminal's
+/// background is unknown: a transparent PNG with black strokes would otherwise be black on a
+/// dark terminal (or lose its pixels in a protocol that ignores alpha) and not show at all.
+pub fn flatten_on_white(img: image::DynamicImage) -> image::DynamicImage {
+    if !img.color().has_alpha() {
+        return img;
+    }
+    let mut rgba = img.to_rgba8();
+    for p in rgba.pixels_mut() {
+        let a = u32::from(p.0[3]);
+        for c in &mut p.0[..3] {
+            *c = ((u32::from(*c) * a + 255 * (255 - a)) / 255) as u8;
+        }
+        p.0[3] = 255;
+    }
+    image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(rgba).to_rgb8())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +87,24 @@ mod tests {
 
     const LIGHT: [u8; 3] = [250, 244, 230];
     const DARK: [u8; 3] = [30, 32, 40];
+
+    #[test]
+    fn a_transparent_png_with_black_strokes_comes_out_opaque_on_white() {
+        let mut img = RgbaImage::from_pixel(2, 1, Rgba([0, 0, 0, 0]));
+        img.put_pixel(1, 0, Rgba([0, 0, 0, 255]));
+        let out = flatten_on_white(image::DynamicImage::ImageRgba8(img));
+        assert!(!out.color().has_alpha(), "opaque");
+        let rgba = out.to_rgba8();
+        assert_eq!(rgba.get_pixel(0, 0).0, [255, 255, 255, 255], "transparent is white paper");
+        assert_eq!(rgba.get_pixel(1, 0).0, [0, 0, 0, 255], "the stroke stays black");
+    }
+
+    #[test]
+    fn half_transparent_ink_blends_with_white() {
+        let img = RgbaImage::from_pixel(1, 1, Rgba([0, 0, 0, 128]));
+        let px = flatten_on_white(image::DynamicImage::ImageRgba8(img)).to_rgba8().get_pixel(0, 0).0;
+        assert!((126..=128).contains(&px[0]) && px[3] == 255, "{px:?}");
+    }
 
     #[test]
     fn white_paper_becomes_the_background() {

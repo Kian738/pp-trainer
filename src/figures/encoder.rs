@@ -88,7 +88,7 @@ fn decode(path: &std::path::Path, bg: Option<[u8; 3]>) -> Option<DynamicImage> {
             crate::recolor::onto_background(&mut rgba, bg);
             DynamicImage::ImageRgba8(rgba)
         }
-        None => img,
+        None => crate::recolor::flatten_on_white(img),
     })
 }
 
@@ -99,4 +99,23 @@ fn encode(job: &Job, img: &DynamicImage) -> Option<Encoded> {
     }
     let resize = Resize::Fit(Some(image::imageops::FilterType::CatmullRom));
     SlicedProtocol::new_with_resize(&job.picker, img.clone(), Size::new(cols, total), resize).ok().map(Encoded::Sliced)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transparent_png_with_black_strokes_is_opaque_white_when_the_background_is_unknown() {
+        let path = std::env::temp_dir().join(format!("pp-fig-alpha-{}.png", std::process::id()));
+        let mut img = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
+        img.put_pixel(1, 0, image::Rgba([0, 0, 0, 255]));
+        img.save(&path).unwrap();
+        let out = decode(&path, None).expect("decodes");
+        let _ = std::fs::remove_file(&path);
+        assert!(!out.color().has_alpha());
+        let px = out.to_rgba8();
+        assert_eq!(px.get_pixel(0, 0).0, [255, 255, 255, 255]);
+        assert_eq!(px.get_pixel(1, 0).0, [0, 0, 0, 255]);
+    }
 }
