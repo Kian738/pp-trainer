@@ -555,3 +555,15 @@ fn an_example_without_script_text_says_so() {
     let (s, _) = render(&app_with(m), 120, 24);
     assert!(s.contains("Was gibt es aus?") && !s.contains("kein Text im Skript"), "{s}");
 }
+
+#[test]
+fn the_old_compiler_hint_stands_above_the_raw_errors() {
+    use crate::diag::{Diag, Kind};
+    let mut a = app();
+    let err = Diag { kind: Kind::Error, file: "bi.c".into(), line: 2, col: 19, message: "expected ';' before 'b'".into(), flag: None };
+    let hint = "Dein Compiler (gcc 13) kennt C23 `_BitInt` noch nicht · clang oder gcc ≥ 14 installieren";
+    answer_with(&mut a, Outcome { diags: vec![err], hint: Some(hint.into()), ..Outcome::default() });
+    let (s, _) = render(&a, 140, 24);
+    wants(&s, &["Dein Compiler (gcc 13)", "installieren", "expected"]);
+    assert!(s.find("kennt C23").unwrap() < s.find("expected ';'").unwrap(), "{s}");
+}

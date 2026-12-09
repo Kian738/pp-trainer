@@ -197,6 +197,12 @@ const STDIN_NOTE: &str = "liest Eingabe (scanf) – pp gibt keine Eingabe, die W
 
 fn failed_build(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, app: &App, o: &Outcome) {
     let links = o.raw_error.as_deref().map(present::link_issues).unwrap_or_default();
+    // The old-compiler line sits first, under the section title, above the raw errors.
+    let hint = |lines: &mut Vec<Line<'static>>| {
+        if let Some(h) = &o.hint {
+            lines.push(Line::from(Span::styled(h.clone(), yellow())));
+        }
+    };
     if let Some(why) = &o.explained {
         section(lines, "Verlinkt nicht", None);
         lines.push(Line::from(Span::styled(why.clone(), red())));
@@ -208,6 +214,7 @@ fn failed_build(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>,
         lines.extend(links.iter().map(|i| Line::from(Span::styled(i.text(), red()))));
     } else {
         section(lines, "Kompiliert nicht", None);
+        hint(lines);
         diags(lines, acts, &o.diags, Kind::Error, usize::MAX);
         if let Some(raw) = &o.raw_error {
             lines.extend(present::raw_lines(raw).into_iter().map(|l| Line::from(Span::styled(l, dim()))));

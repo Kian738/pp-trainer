@@ -1,6 +1,7 @@
 //! Compile and run one `.c` file. The process work sits behind [`Toolchain`].
 
 use crate::build;
+pub mod compiler;
 use crate::diag::{self, Diag, Kind};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// A compiler that takes longer than this is killed.
 pub const COMPILE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Shown when the compiler is missing.
-pub const NO_COMPILER: &str = "gcc nicht gefunden – PP_CC setzen oder gcc installieren";
+pub const NO_COMPILER: &str = "Kein Compiler gefunden – clang oder gcc installieren oder PP_CC setzen";
 pub const COMPILE_TIMED_OUT: &str = "Kompilieren abgebrochen (30 s)";
 /// Output beyond this is cut (a runaway loop of printf).
 const MAX_OUTPUT: usize = 64 * 1024;
@@ -53,6 +54,10 @@ const POLL: Duration = Duration::from_millis(40);
 pub trait Toolchain: Send + Sync {
     /// `helper` is the translation unit with [`HELPER_SRC`], compiled together with `src`.
     fn compile(&self, src: &Path, helper: &Path, exe: &Path) -> io::Result<Compiled>;
+    /// Name and major version of the compiler (`gcc 13`), for messages. `None` when unknown.
+    fn label(&self) -> Option<String> {
+        None
+    }
     /// `stdin` is what the program reads (closed after it); `None` gives it an empty input.
     /// `cancel` turns true when a newer run is waiting: the program is stopped at once.
     fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, cancel: Cancel) -> io::Result<Ran>;
@@ -66,6 +71,8 @@ pub struct Outcome {
     pub raw_error: Option<String>,
     /// A plain-German reason when the build failed for lack of `main` (see [`diag::missing_main`]).
     pub explained: Option<String>,
+    /// One line above the errors: the compiler is too old for the C23 the script uses.
+    pub hint: Option<String>,
     pub run: Option<Ran>,
     /// gcc missing or the process could not start.
     pub problem: Option<String>,
@@ -115,7 +122,8 @@ pub fn execute_with_input(tc: &dyn Toolchain, src: &Path, build_dir: &Path, stdi
         let file = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "p.c".into());
         let source = std::fs::read_to_string(src).unwrap_or_default();
         let explained = diag::missing_main(&source, &file, &compiled.stderr).filter(|_| !diags.iter().any(|d| d.kind == Kind::Error) || source.trim().is_empty());
-        return Outcome { diags, raw_error, explained, ..Outcome::default() };
+        let hint = compiler::c23_hint(&compiled.stderr, tc.label().as_deref());
+        return Outcome { diags, raw_error, explained, hint, ..Outcome::default() };
     }
     let cwd = src.parent().unwrap_or(Path::new("."));
     match tc.run(&exe, cwd, stdin, cancel) {
@@ -140,20 +148,21 @@ pub fn plain(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-/// The compiler: `PP_CC` or `gcc` on PATH.
+/// The compiler: `PP_CC`, else `clang` if it runs, else `gcc` (see [`compiler`]).
 pub struct Gcc {
     pub cc: String,
+    /// `gcc 13`, asked from the compiler once and only when a build fails.
+    label: std::sync::OnceLock<Option<String>>,
 }
 
 impl Gcc {
     pub fn from_env() -> Self {
-        Gcc { cc: compiler_name(std::env::var("PP_CC").ok().as_deref()) }
+        Gcc::new(compiler::default_name())
     }
-}
 
-/// `PP_CC` when set and not blank, else `gcc`.
-pub fn compiler_name(pp_cc: Option<&str>) -> String {
-    pp_cc.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("gcc").to_string()
+    pub fn new(cc: impl Into<String>) -> Self {
+        Gcc { cc: cc.into(), label: std::sync::OnceLock::new() }
+    }
 }
 
 /// A child's exit status as one number. A signal is reported like Cygwin does (`sig << 8`),
@@ -170,6 +179,10 @@ fn status_code(status: ExitStatus) -> Option<i32> {
 }
 
 impl Toolchain for Gcc {
+    fn label(&self) -> Option<String> {
+        self.label.get_or_init(|| compiler::label(&self.cc)).clone()
+    }
+
     fn compile(&self, src: &Path, helper: &Path, exe: &Path) -> io::Result<Compiled> {
         use wait_timeout::ChildExt;
         if let Some(dir) = exe.parent() {
@@ -349,6 +362,33 @@ mod tests {
     }
 
     #[test]
+    fn an_old_compiler_gets_a_hint_above_the_raw_errors() {
+        struct Old(FakeToolchain);
+        impl Toolchain for Old {
+            fn compile(&self, s: &Path, h: &Path, e: &Path) -> io::Result<Compiled> {
+                self.0.compile(s, h, e)
+            }
+            fn label(&self) -> Option<String> {
+                Some("gcc 13".into())
+            }
+            fn run(&self, e: &Path, c: &Path, i: Option<&str>, x: Cancel) -> io::Result<Ran> {
+                self.0.run(e, c, i, x)
+            }
+        }
+        let tc = Old(FakeToolchain::default());
+        let err = "bi.c:2:12: warning: implicit declaration of function '_BitInt' [-Wimplicit-function-declaration]
+bi.c:2:19: error: expected ';' before 'b'
+";
+        *tc.0.compile.lock().unwrap() = Some(Ok(Compiled { ok: false, stderr: err.into() }));
+        let o = execute(&tc, &src(), &build_dir("c23"));
+        assert_eq!(o.hint.as_deref(), Some("Dein Compiler (gcc 13) kennt C23 `_BitInt` noch nicht · clang oder gcc ≥ 14 installieren"));
+        assert_eq!(o.diags.len(), 2, "the raw errors stay");
+        *tc.0.compile.lock().unwrap() = Some(Ok(Compiled { ok: false, stderr: "p.c:8:9: error: 'a' undeclared
+".into() }));
+        assert_eq!(execute(&tc, &src(), &build_dir("c23b")).hint, None);
+    }
+
+    #[test]
     fn missing_gcc_is_named() {
         let tc = FakeToolchain::default();
         *tc.compile.lock().unwrap() = Some(Err(io::Error::from(io::ErrorKind::NotFound)));
@@ -496,7 +536,7 @@ mod tests {
         }
         let code = "#include <stdio.h>\nint main(void)\n{\n    printf(\"vor dem Absturz\\n\");\n    *(volatile int *)0 = 1;\n    return 0;\n}\n";
         let (src, build) = site("crash", code);
-        let out = execute(&Gcc { cc: "gcc".into() }, &src, &build);
+        let out = execute(&Gcc::new("gcc"), &src, &build);
         assert!(out.compiled(), "{out:?}");
         assert!(out.diags.iter().all(|d| !d.message.contains("pp_unbuffered")), "{:?}", out.diags);
         let run = out.run.unwrap();
@@ -514,7 +554,7 @@ mod tests {
     return 0;
 }
 ");
-        let c = Gcc { cc: "gcc".into() }.compile(&src, &build_helper(&build), &build.join("clean.exe")).unwrap();
+        let c = Gcc::new("gcc").compile(&src, &build_helper(&build), &build.join("clean.exe")).unwrap();
         assert!(c.ok && c.stderr.trim().is_empty(), "{:?}", c.stderr);
     }
 
@@ -578,7 +618,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(300));
                 flag.store(true, Ordering::SeqCst);
             });
-            execute_cancellable(&Gcc { cc: "gcc".into() }, &src, &build, &|| flag.load(Ordering::SeqCst))
+            execute_cancellable(&Gcc::new("gcc"), &src, &build, &|| flag.load(Ordering::SeqCst))
         });
         assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
         assert_eq!(out.run.unwrap().code, None);
@@ -611,7 +651,7 @@ int main(void)
 }
 "#;
         let (src, build) = site("stdin-real", code);
-        let gcc = Gcc { cc: "gcc".into() };
+        let gcc = Gcc::new("gcc");
         let with = execute_with_input(&gcc, &src, &build, Some("42\n"), &|| false);
         assert_eq!(with.run.unwrap().stdout, "1 42\n");
         let without = execute(&gcc, &src, &build);
