@@ -21,6 +21,22 @@ import re
 import sys
 
 
+# The Lösung's own slips, checked against the course repo: id -> (wrong, right) in its listing.
+SOLUTION_ERRATA = {
+    # 05.04e/f print the size of `a`; the Lösung copied sizeof(float) into the double example too.
+    "05.04e": [("sizeof(float) * 8", "sizeof(a) * 8")],
+    "05.04f": [("sizeof(float) * 8", "sizeof(a) * 8")],
+}
+
+
+def fix_solution(ex_id, text):
+    for key, pairs in SOLUTION_ERRATA.items():
+        if ex_id == key or ex_id.startswith(key + "_"):
+            for wrong, right in pairs:
+                text = text.replace(wrong, right)
+    return text
+
+
 def blocks(text):
     """Markup as blocks: a fenced listing or a table is one block, prose ends at a blank line.
     `@page` markers are dropped (the two PDFs break pages alike, but they are not content)."""
@@ -93,6 +109,7 @@ def main():
         e = json.load(open(g, encoding="utf-8"))
         i = d["id"]
         sol = new_l.get(i) if new_l.get(i) is not None and norm(new_l[i]) != norm(old_l.get(i, "")) else None
+        sol = fix_solution(i, sol) if sol else sol
         ans = added(d.get("task"), e.get("task")) + added(d.get("explain"), e.get("explain"))
         for k, v in (("solution", sol), ("answer", "\n\n".join(ans) if ans else None)):
             if v:
