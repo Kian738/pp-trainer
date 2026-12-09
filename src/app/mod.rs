@@ -68,6 +68,8 @@ pub struct Job {
     pub example: String,
     pub file: String,
     pub path: PathBuf,
+    /// What the program reads from its input (`None`: an empty one).
+    pub stdin: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +96,8 @@ pub struct FileResult {
     pub comparison: Option<Comparison>,
     /// Started by saving the file, not by Enter.
     pub from_save: bool,
+    /// What the program was given as input (`None`: an empty one).
+    pub stdin: Option<String>,
 }
 
 /// A run that has not answered yet. The prediction is taken when the run starts, so what he
@@ -115,6 +119,8 @@ pub struct App {
     /// The course version of the file: whether it is a write task does not change as he types.
     pub course_code: Option<String>,
     pub input: LineInput,
+    /// The one-line question "Eingabe für das Programm" while a run waits for its input.
+    pub stdin_ask: Option<LineInput>,
     pub phase: Phase,
     /// Results for the current example, by file name.
     pub results: BTreeMap<String, FileResult>,
@@ -243,6 +249,7 @@ impl App {
             code: String::new(),
             course_code: None,
             input: LineInput::default(),
+            stdin_ask: None,
             phase: Phase::Done,
             results: BTreeMap::new(),
             scroll: 0,
@@ -374,6 +381,7 @@ impl App {
         self.input.clear();
         // Runs still going belong to what he left: their outcomes are dropped.
         self.pending.clear();
+        self.stdin_ask = None;
         self.queued = false;
         self.tips_shown = 0;
         self.visit = kinds::Visit::default();
@@ -454,7 +462,7 @@ impl App {
     fn queue_prebuild(&mut self, example: usize, file: usize) {
         let Some(e) = self.examples.get(example) else { return };
         let Some(f) = e.files.get(file) else { return };
-        let job = Job { id: 0, example: e.name.clone(), file: f.clone(), path: self.src.path(&e.name, f) };
+        let job = Job { id: 0, example: e.name.clone(), file: f.clone(), path: self.src.path(&e.name, f), stdin: None };
         if !self.prebuilds.contains(&job) {
             self.prebuilds.push(job);
         }
@@ -551,6 +559,8 @@ mod tests;
 mod tests_ux;
 #[cfg(test)]
 mod tests_enter;
+#[cfg(test)]
+mod tests_stdin;
 #[cfg(test)]
 mod tests_list;
 #[cfg(test)]

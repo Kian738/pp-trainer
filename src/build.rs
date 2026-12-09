@@ -197,7 +197,7 @@ mod tests {
     }
 
     fn job(f: &str) -> Job {
-        Job { id: 0, example: "e".into(), file: f.into(), path: PathBuf::from(f) }
+        Job { id: 0, example: "e".into(), file: f.into(), path: PathBuf::from(f), stdin: None }
     }
 
     #[test]

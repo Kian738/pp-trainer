@@ -63,7 +63,7 @@ impl App {
         }
         let (Some(e), Some(f), Some(code)) = (self.current(), self.file_name(), self.solution_code()) else { return vec![] };
         let id = self.next_id + 1;
-        let job = Job { id, example: e.name.clone(), file: f.to_string(), path: self.src.path(&e.name, f) };
+        let job = Job { id, example: e.name.clone(), file: f.to_string(), path: self.src.path(&e.name, f), stdin: self.input_for(&e.name) };
         let code = code.to_string();
         self.next_id = id;
         self.sol.pending = Some(id);

@@ -13,6 +13,9 @@ impl App {
         self.notice = None;
         self.hint = None;
         self.settle_tip();
+        if self.stdin_ask.is_some() {
+            return self.on_ask_key(key);
+        }
         if self.reader.is_some() {
             return self.on_reader_key(key);
         }

@@ -65,7 +65,7 @@ mod tests {
         std::fs::create_dir_all(src.join("sub")).unwrap();
         std::fs::write(src.join("p.c"), "int a = 5;").unwrap();
         std::fs::write(src.join("h.h"), "#define X 1").unwrap();
-        let job = Job { id: 3, example: "04.06i_x".into(), file: "p.c".into(), path: src.join("p.c") };
+        let job = Job { id: 3, example: "04.06i_x".into(), file: "p.c".into(), path: src.join("p.c"), stdin: None };
         let out = prepare(&job, "int a = 7;", &tmp.join("copies")).unwrap();
         assert_eq!(std::fs::read_to_string(&out.path).unwrap(), "int a = 7;");
         assert_eq!(std::fs::read_to_string(out.path.with_file_name("h.h")).unwrap(), "#define X 1");

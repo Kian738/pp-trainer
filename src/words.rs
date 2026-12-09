@@ -15,6 +15,10 @@ pub const SOLUTION: &str = "Musterlösung";
 pub const MATCHES: &str = "stimmt";
 pub const SAME_AS_SCRIPT: &str = "wie im Skript";
 pub const SAME_AS_SOLUTION: &str = "wie Musterlösung";
+/// The question above the input field of a program that reads input.
+pub const STDIN_LABEL: &str = "Eingabe für das Programm";
+/// Shown instead of a verdict when the program printed a value it never set.
+pub const RANDOM_VALUE: &str = "Wert zufällig (nicht initialisiert)";
 pub const OTHER_THAN_SCRIPT: &str = "anders als im Skript";
 pub const CODE_DIFFERS: &str = "weicht ab";
 pub const CODE_DIFFERS_OUTPUT_OK: &str = "weicht ab, Ausgabe stimmt";

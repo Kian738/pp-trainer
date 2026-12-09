@@ -5,9 +5,64 @@ use crate::schedule::Mark;
 
 impl App {
     pub(super) fn run(&mut self, from_save: bool) -> Vec<Effect> {
+        let Some(name) = self.current().map(|e| e.name.clone()) else { return vec![] };
+        let given = self.content.as_ref().and_then(|c| c.stdin.clone());
+        // A program that reads input and was given none asks first. A save-run has no one to
+        // ask and reuses his last input.
+        if given.is_none() && self.reads_input() && !(from_save && self.state.inputs.contains_key(&name)) {
+            let last = self.state.inputs.get(&name).cloned().unwrap_or_default();
+            self.stdin_ask = Some(LineInput { cursor: last.chars().count(), text: last });
+            return vec![];
+        }
+        let stdin = self.input_for(&name);
+        self.start(from_save, stdin)
+    }
+
+    /// The input the example's program is run with: the content's, else his last one (the
+    /// solution's run and a dragged number's run use it without asking).
+    pub(super) fn input_for(&self, name: &str) -> Option<String> {
+        let given = self.content.as_ref().and_then(|c| c.stdin.clone());
+        given.or_else(|| self.state.inputs.get(name).cloned().filter(|_| self.reads_input())).map(|s| with_newline(&s))
+    }
+
+    /// Does the code on screen read standard input, without the content giving it one?
+    pub fn reads_input(&self) -> bool {
+        self.content.as_ref().is_none_or(|c| c.stdin.is_none()) && crate::present::reads_stdin(&self.code)
+    }
+
+    /// Keys while the input question is open: Enter runs, Esc drops the question.
+    pub(super) fn on_ask_key(&mut self, key: Key) -> Vec<Effect> {
+        let Some(ask) = self.stdin_ask.as_mut() else { return vec![] };
+        match key {
+            Key::Quit => return self.quit(),
+            Key::Menu => self.stdin_ask = None,
+            Key::Enter | Key::ShiftEnter => {
+                let text = std::mem::take(&mut ask.text);
+                self.stdin_ask = None;
+                if let Some(name) = self.current().map(|e| e.name.clone()) {
+                    self.state.inputs.insert(name, text.clone());
+                }
+                return self.start(false, Some(with_newline(&text)));
+            }
+            Key::Char(c) => ask.insert(c),
+            Key::Backspace => ask.backspace(),
+            Key::DeleteWord => ask.delete_word(),
+            Key::Delete => ask.delete(),
+            Key::Left => ask.left(),
+            Key::Right => ask.right(),
+            Key::WordLeft => ask.word_left(),
+            Key::WordRight => ask.word_right(),
+            Key::Home => ask.home(),
+            Key::End => ask.end(),
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn start(&mut self, from_save: bool, stdin: Option<String>) -> Vec<Effect> {
         let (Some(e), Some(f)) = (self.current(), self.file_name()) else { return vec![] };
         let id = self.next_id + 1;
-        let job = Job { id, example: e.name.clone(), file: f.to_string(), path: self.src.path(&e.name, f) };
+        let job = Job { id, example: e.name.clone(), file: f.to_string(), path: self.src.path(&e.name, f), stdin };
         self.next_id = id;
         self.notice = from_save.then(|| format!("{} gespeichert", job.file));
         self.error = None;
@@ -30,7 +85,8 @@ impl App {
         let done = self.pending[at].clone();
         self.pending.retain(|p| !(p.job.file == job.file && p.job.id <= job.id));
         let comparison = match &outcome.run {
-            Some(r) if !done.prediction.is_empty() => Some(compare(&done.prediction, &r.stdout)),
+            // A value the program never set differs from run to run: no mistake of his.
+            Some(r) if !done.prediction.is_empty() && !outcome.uninitialized() => Some(compare(&done.prediction, &r.stdout)),
             _ => None,
         };
         self.note_exit(&outcome);
@@ -38,7 +94,7 @@ impl App {
         let mut shown = self.file_name() == Some(job.file.as_str());
         self.results.insert(
             job.file.clone(),
-            FileResult { outcome, prediction: done.prediction, comparison, from_save: done.from_save },
+            FileResult { outcome, prediction: done.prediction, comparison, from_save: done.from_save, stdin: done.job.stdin.clone() },
         );
         self.marker.runs += 1;
         // A chain shows its result once it ended, whichever program ended it.
@@ -80,6 +136,9 @@ impl App {
         }
         if self.result().is_none() {
             return Mark::Skipped;
+        }
+        if self.result().is_some_and(|r| r.outcome.uninitialized()) {
+            return Mark::Done;
         }
         if let Some(mark) = self.kind_suggested() {
             return mark;
@@ -152,4 +211,9 @@ impl App {
         // The output leaves the panel: show the task like a fresh visit (its end, the question).
         self.reset_scroll();
     }
+}
+
+/// The program's input ends with a line break, like what he types and presses Enter on.
+fn with_newline(text: &str) -> String {
+    format!("{text}\n")
 }

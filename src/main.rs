@@ -240,7 +240,7 @@ fn worker(jobs: Receiver<Job>, done: Sender<(Job, Outcome)>, build: PathBuf, pen
     for job in jobs {
         pending.fetch_sub(1, Ordering::SeqCst);
         // A newer run is queued behind this one: a runaway program is stopped at once.
-        let out = exec::execute_cancellable(&Gcc::from_env(), &job.path, &build, &|| pending.load(Ordering::SeqCst) > 0);
+        let out = exec::execute_with_input(&Gcc::from_env(), &job.path, &build, job.stdin.as_deref(), &|| pending.load(Ordering::SeqCst) > 0);
         if done.send((job, out)).is_err() {
             break;
         }

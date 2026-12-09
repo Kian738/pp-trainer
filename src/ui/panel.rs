@@ -88,14 +88,23 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) -> Dr
         for (k, r) in rows.into_iter().enumerate() {
             let mark = if first + k == 0 { Span::styled("› ", bold().fg(ACCENT)) } else { Span::styled("│ ", dim()) };
             let (shown, x) = visible(r.as_deref().unwrap_or(""), if k == row { col } else { 0 }, text_width);
-            if k == row {
+            if k == row && app.stdin_ask.is_none() {
                 cursor_at = Some((k, x));
             }
-            fixed.push((Line::from(vec![mark, Span::raw(shown)]), 0));
+            // While the program waits for its input, that field has the cursor.
+            fixed.push((Line::from(vec![mark, Span::raw(shown)]), u8::from(app.stdin_ask.is_some())));
         }
         if app.input.text.is_empty() {
             fixed.push((Line::from(Span::styled("Tippen oder nur denken.", dim())), 4));
         }
+    }
+    if let Some(ask) = &app.stdin_ask {
+        let text_width = inner.width.saturating_sub(2) as usize;
+        fixed.push((Line::default(), 1));
+        fixed.push((Line::from(Span::styled(crate::words::STDIN_LABEL, bold())), 0));
+        let (shown, x) = visible(&ask.text, ask.cursor, text_width);
+        cursor_at = Some((1, x));
+        fixed.push((Line::from(vec![Span::styled("› ", bold().fg(ACCENT)), Span::raw(shown)]), 0));
     }
     if app.phase == Phase::Running && asking {
         fixed.push((Line::default(), 5));
@@ -120,7 +129,7 @@ fn show_task(f: &mut Frame, app: &App, gallery: &mut Gallery, panel: Rect) -> Dr
     f.render_widget(Paragraph::new(fixed), bottom);
     let view = (top.height > 0).then(|| scrolled_task(f, app, gallery, top, inner.height as usize)).flatten();
     let cursor = cursor
-        .filter(|&(row, _)| app.phase == Phase::Predict && !app.menu && (row as u16) < fixed_h)
+        .filter(|&(row, _)| (app.phase == Phase::Predict || app.stdin_ask.is_some()) && !app.menu && (row as u16) < fixed_h)
         .map(|(row, x)| Position { x: inner.x + 2 + x as u16, y: bottom.y + row as u16 });
     if let Some(at) = cursor {
         f.set_cursor_position(at);

@@ -187,7 +187,7 @@ impl App {
         }
         let (Some(e), Some(f)) = (self.current(), self.file_name()) else { return vec![] };
         let id = self.next_id + 1;
-        let job = Job { id, example: e.name.clone(), file: f.to_string(), path: self.src.path(&e.name, f) };
+        let job = Job { id, example: e.name.clone(), file: f.to_string(), path: self.src.path(&e.name, f), stdin: self.input_for(&e.name) };
         self.next_id = id;
         if let Some(v) = self.variant.as_mut() {
             (v.pending, v.outcome) = (Some(id), None);

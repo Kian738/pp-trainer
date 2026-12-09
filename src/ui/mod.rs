@@ -13,7 +13,7 @@ mod reader;
 mod sections;
 mod solution;
 pub mod tokens;
-mod verdict;
+pub(crate) mod verdict;
 pub(crate) mod result;
 pub mod start;
 pub mod task;

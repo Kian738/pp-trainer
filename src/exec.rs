@@ -53,8 +53,9 @@ const POLL: Duration = Duration::from_millis(40);
 pub trait Toolchain: Send + Sync {
     /// `helper` is the translation unit with [`HELPER_SRC`], compiled together with `src`.
     fn compile(&self, src: &Path, helper: &Path, exe: &Path) -> io::Result<Compiled>;
+    /// `stdin` is what the program reads (closed after it); `None` gives it an empty input.
     /// `cancel` turns true when a newer run is waiting: the program is stopped at once.
-    fn run(&self, exe: &Path, cwd: &Path, cancel: Cancel) -> io::Result<Ran>;
+    fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, cancel: Cancel) -> io::Result<Ran>;
 }
 
 /// Everything the trainer shows about one run.
@@ -71,6 +72,14 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// gcc warned that a value is used before it was set: what the program printed is not
+    /// reproducible, so a mismatch is no mistake.
+    pub fn uninitialized(&self) -> bool {
+        self.compiled()
+            && self.run.is_some()
+            && self.diags.iter().any(|d| d.kind == Kind::Warning && matches!(d.flag.as_deref(), Some("-Wuninitialized" | "-Wmaybe-uninitialized")))
+    }
+
     pub fn compiled(&self) -> bool {
         self.problem.is_none() && self.raw_error.is_none() && !self.diags.iter().any(|d| d.kind == Kind::Error)
     }
@@ -83,6 +92,11 @@ pub fn execute(tc: &dyn Toolchain, src: &Path, build_dir: &Path) -> Outcome {
 
 /// [`execute`] that stops the program as soon as `cancel` says so.
 pub fn execute_cancellable(tc: &dyn Toolchain, src: &Path, build_dir: &Path, cancel: Cancel) -> Outcome {
+    execute_with_input(tc, src, build_dir, None, cancel)
+}
+
+/// [`execute_cancellable`] with `stdin` as the program's input.
+pub fn execute_with_input(tc: &dyn Toolchain, src: &Path, build_dir: &Path, stdin: Option<&str>, cancel: Cancel) -> Outcome {
     let src = &plain(src);
     // An unchanged file is not compiled again (see `build`).
     let (compiled, exe) = match build::ensure(tc, src, &plain(build_dir)) {
@@ -104,7 +118,7 @@ pub fn execute_cancellable(tc: &dyn Toolchain, src: &Path, build_dir: &Path, can
         return Outcome { diags, raw_error, explained, ..Outcome::default() };
     }
     let cwd = src.parent().unwrap_or(Path::new("."));
-    match tc.run(&exe, cwd, cancel) {
+    match tc.run(&exe, cwd, stdin, cancel) {
         Ok(run) => Outcome { diags, run: Some(run), ..Outcome::default() },
         Err(e) => Outcome { diags, problem: Some(format!("Start fehlgeschlagen: {e}")), ..Outcome::default() },
     }
@@ -184,15 +198,24 @@ impl Toolchain for Gcc {
         }
     }
 
-    fn run(&self, exe: &Path, cwd: &Path, cancel: Cancel) -> io::Result<Ran> {
+    fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, cancel: Cancel) -> io::Result<Ran> {
         use wait_timeout::ChildExt;
         let start = Instant::now();
         let mut child = Command::new(exe)
             .current_dir(cwd)
-            .stdin(Stdio::null())
+            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
+        // Written on a thread (a program that never reads must not block us); the pipe closes
+        // when the thread ends, which is the program's end of input.
+        if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            let text = text.to_string();
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = pipe.write_all(text.as_bytes());
+            });
+        }
         // Read both pipes on threads so a chatty program cannot block on a full pipe.
         let out = drain(child.stdout.take());
         let err = drain(child.stderr.take());
@@ -253,6 +276,8 @@ pub mod fake {
         pub compile: Mutex<Option<io::Result<Compiled>>>,
         pub run: Mutex<Option<io::Result<Ran>>>,
         pub calls: Mutex<Vec<String>>,
+        /// The input of the last run.
+        pub stdin: Mutex<Option<String>>,
         /// Leaves a file at the exe path like a real gcc (the cache checks for it).
         pub write_exe: bool,
     }
@@ -266,8 +291,9 @@ pub mod fake {
             }
             self.compile.lock().unwrap().take().unwrap_or(Ok(Compiled { ok: true, stderr: String::new() }))
         }
-        fn run(&self, exe: &Path, cwd: &Path, _cancel: Cancel) -> io::Result<Ran> {
+        fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, _cancel: Cancel) -> io::Result<Ran> {
             self.calls.lock().unwrap().push(format!("run {} in {}", exe.display(), cwd.display()));
+            *self.stdin.lock().unwrap() = stdin.map(str::to_string);
             self.run.lock().unwrap().take().unwrap_or(Ok(Ran::default()))
         }
     }
@@ -429,8 +455,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(150));
                 self.0.compile(src, helper, exe)
             }
-            fn run(&self, exe: &Path, cwd: &Path, _cancel: Cancel) -> io::Result<Ran> {
-                self.0.run(exe, cwd, _cancel)
+            fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, _cancel: Cancel) -> io::Result<Ran> {
+                self.0.run(exe, cwd, stdin, _cancel)
             }
         }
         let (src, build) = site("wait", "int main(void){return 0;}");
@@ -507,7 +533,7 @@ mod tests {
             std::fs::write(exe, b"exe")?;
             Ok(Compiled { ok: true, stderr: String::new() })
         }
-        fn run(&self, _: &Path, _: &Path, cancel: Cancel) -> io::Result<Ran> {
+        fn run(&self, _: &Path, _: &Path, _: Option<&str>, cancel: Cancel) -> io::Result<Ran> {
             let start = Instant::now();
             while !cancel() && start.elapsed() < TIMEOUT {
                 std::thread::sleep(Duration::from_millis(5));
@@ -556,6 +582,53 @@ mod tests {
         });
         assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
         assert_eq!(out.run.unwrap().code, None);
+    }
+
+    #[test]
+    fn the_input_reaches_the_program() {
+        let tc = FakeToolchain::default();
+        execute_with_input(&tc, &src(), &build_dir("stdin"), Some("12
+"), &|| false);
+        assert_eq!(tc.stdin.lock().unwrap().as_deref(), Some("12
+"));
+        execute(&tc, &src(), &build_dir("stdin"));
+        assert_eq!(*tc.stdin.lock().unwrap(), None, "no input given: an empty one");
+    }
+
+    /// Real gcc (skipped without one): scanf reads what was piped in; without input it gets EOF.
+    #[test]
+    fn a_real_program_reads_the_given_input() {
+        if !gcc_on_path() {
+            return;
+        }
+        let code = r#"#include <stdio.h>
+int main(void)
+{
+    int x = -1;
+    int n = scanf("%d", &x);
+    printf("%d %d\n", n, x);
+    return 0;
+}
+"#;
+        let (src, build) = site("stdin-real", code);
+        let gcc = Gcc { cc: "gcc".into() };
+        let with = execute_with_input(&gcc, &src, &build, Some("42\n"), &|| false);
+        assert_eq!(with.run.unwrap().stdout, "1 42\n");
+        let without = execute(&gcc, &src, &build);
+        assert_eq!(without.run.unwrap().stdout, "-1 -1\n");
+    }
+
+    #[test]
+    fn a_warning_about_an_unset_value_is_noticed() {
+        let warn = |flag: &str| Outcome {
+            diags: vec![Diag { kind: Kind::Warning, file: "p.c".into(), line: 4, col: 5, message: "x".into(), flag: Some(flag.into()) }],
+            run: Some(Ran::default()),
+            ..Outcome::default()
+        };
+        assert!(warn("-Wuninitialized").uninitialized());
+        assert!(warn("-Wmaybe-uninitialized").uninitialized());
+        assert!(!warn("-Woverflow").uninitialized());
+        assert!(!Outcome { run: None, ..warn("-Wuninitialized") }.uninitialized(), "no run, nothing printed");
     }
 
     #[test]

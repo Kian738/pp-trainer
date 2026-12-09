@@ -20,6 +20,13 @@ gitignored `content/` folder (never in git). This file only describes the format
   - `answer`: the text the Lösung PDF adds to the example (markup). Shown below the
     explanation after his attempt; for a question without code to write he then grades
     himself (Enter *hatte ich*, ← *nicht ganz*).
+  - `stdin`: what the example's program reads from standard input (one line; pp adds the
+    final line break). Without it, a program that reads input (`scanf`, `getchar`, `fgets`,
+    `getc`, `gets`) makes pp ask "Eingabe für das Programm" before each run, prefilled with
+    the last input for that example; the input used is shown dimmed above the output. With
+    it, the run needs no question. If gcc warns `-Wuninitialized` or `-Wmaybe-uninitialized`,
+    a mismatch of the output is not marked wrong: the result says "Wert zufällig (nicht
+    initialisiert)".
 
 Every new field is optional. Old content files without markup still render as plain text.
 

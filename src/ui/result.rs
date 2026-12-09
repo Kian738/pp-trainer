@@ -91,7 +91,7 @@ pub fn lines(app: &App, r: &FileResult, file: &str, width: usize) -> (Vec<Line<'
 /// The output of a "what if" run (a dragged number): what the program printed or why it did not
 /// build, nothing about his prediction.
 pub fn variant_lines(app: &App, outcome: &Outcome, width: usize) -> (Vec<Line<'static>>, Vec<(usize, Action)>) {
-    let r = FileResult { outcome: outcome.clone(), prediction: String::new(), comparison: None, from_save: false };
+    let r = FileResult { outcome: outcome.clone(), prediction: String::new(), comparison: None, from_save: false, stdin: None };
     let (mut out, mut acts) = (Vec::new(), Vec::new());
     body(&mut out, &mut acts, app, &r, false);
     let (mut wrapped, mut rows) = (Vec::new(), Vec::new());
@@ -154,8 +154,11 @@ fn body(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, app: &A
         lines.extend(super::verdict::rows(app, r, &run.stdout, diff.as_ref(), script_same));
     }
     section(lines, words::OUTPUT, Some(exit_span(run)));
-    if reads_stdin(&app.code) {
-        lines.push(Line::from(Span::styled(STDIN_NOTE, yellow())));
+    match r.stdin.as_deref() {
+        // The input he gave, dim, above what the program printed.
+        Some(given) => lines.push(Line::from(Span::styled(format!("Eingabe: {}", given.trim_end_matches('\n')), dim()))),
+        None if reads_stdin(&app.code) => lines.push(Line::from(Span::styled(STDIN_NOTE, yellow()))),
+        None => {}
     }
     output(lines, run, r.comparison.as_ref(), diff.as_ref());
     if !run.stderr.trim().is_empty() {

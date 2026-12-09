@@ -83,7 +83,7 @@ impl App {
     fn chain_job(&mut self, file: usize, prediction: String) -> Vec<Effect> {
         let Some(e) = self.current() else { return vec![] };
         let Some(f) = e.files.get(file) else { return vec![] };
-        let job = Job { id: self.next_id + 1, example: e.name.clone(), file: f.clone(), path: self.src.path(&e.name, f) };
+        let job = Job { id: self.next_id + 1, example: e.name.clone(), file: f.clone(), path: self.src.path(&e.name, f), stdin: None };
         self.next_id = job.id;
         self.pending.push(Pending { job: job.clone(), from_save: false, prediction });
         vec![Effect::Run(job)]
@@ -128,7 +128,7 @@ impl App {
         let comparison = (!prediction.is_empty()).then(|| compare(&prediction, &out));
         let run = Ran { stdout: out, stderr: String::new(), code, millis, omitted: 0 };
         let outcome = Outcome { diags, run: Some(run), ..Outcome::default() };
-        self.visit.chain = Some(FileResult { outcome, prediction, comparison, from_save: false });
+        self.visit.chain = Some(FileResult { outcome, prediction, comparison, from_save: false, stdin: None });
         true
     }
 

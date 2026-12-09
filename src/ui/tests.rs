@@ -405,10 +405,15 @@ fn cut_output_is_counted_and_control_characters_are_visible() {
 fn a_program_that_reads_input_warns_that_its_values_are_random() {
     let src = FakeSource::with(&[("04.07a_x", "p.c", "#include <stdio.h>\nint main(void){int n; scanf(\"%d\", &n); printf(\"%d\\n\", n);}\n")]);
     let mut a = app_on(src, MemContent::default());
-    answer(&mut a, "0\n", vec![]);
+    // Enter asks for the input first; the field is on screen with its label.
+    a.on_key(Key::Enter);
     let (s, _) = render(&a, 200, 24);
-    // The output pane is as wide as the code column: the line wraps.
-    wants(&s, &["liest Eingabe (scanf) – pp gibt keine Eingabe, die Werte sind", "zufällig"]);
+    wants(&s, &["Eingabe für das Programm", "› "]);
+    typed(&mut a, "5");
+    answer_with(&mut a, Outcome { run: Some(ran("5\n")), ..Outcome::default() });
+    let (s, _) = render(&a, 200, 24);
+    // What he gave stands above the output.
+    wants(&s, &["Eingabe: 5"]);
 }
 
 #[test]

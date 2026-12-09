@@ -47,6 +47,8 @@ pub struct Content {
     pub solution: Option<String>,
     /// What the "Lösung" edition adds to the task: written answers, filled boxes (markup).
     pub answer: String,
+    /// What the example's program reads from its input; the run needs no question then.
+    pub stdin: Option<String>,
 }
 
 /// The file with the whole script, next to the example files.

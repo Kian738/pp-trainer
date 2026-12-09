@@ -60,6 +60,11 @@ pub fn row(label: &str, mark: Mark, text: &str) -> Line<'static> {
 /// file, compared with his (None: the script has none, or it is no reference for this kind).
 pub fn rows(app: &App, r: &FileResult, stdout: &str, diff: Option<&Diff>, script_same: Option<bool>) -> Vec<Line<'static>> {
     let mut out = Vec::new();
+    // A value the program never set is different on every run: nothing to check it against.
+    if r.outcome.uninitialized() {
+        out.push(row(words::ROW_OUTPUT, Mark::Other, words::RANDOM_VALUE));
+        return out;
+    }
     if let Some(c) = &r.comparison {
         let (mark, text) = match c.verdict() {
             Verdict::Exact => (Mark::Pass, words::MATCHES.to_string()),
