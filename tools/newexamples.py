@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Add the examples of new script pages to content/: one JSON per labelled listing that has none.
+
+Run: uv run --no-project --with-requirements tools/pp-import.requirements.txt python -I tools/newexamples.py
+         --pdfs <folder> [--content content] [--course <course repo>] [--no-write]
+
+extract.py only rewrites existing JSONs, so a new script PDF would end up in the last example's
+explanation. This tool finds every listing with a margin label ("06.02 a)") on a page after the
+last existing example, writes its JSON (`id label section page task expected explain figures`),
+runs extract.py on the Angabe PDFs and then fills `expected` of the new examples from their
+explanation. Afterwards run the Lösung step (docs/content-format.md) and tools/skeleton.py.
+
+- id: the course folder that starts with the key ("06.02a_funktionsdeklaration"), else the key.
+- label prefix: the section number wins over a misprinted label ("04.07 o)" in section 7.4).
+- section: the last numbered section heading before the listing ("6.2 Funktionen ...").
+- expected: the output of the last `./p` run in the explanation (none when it prints an address),
+  else the compiler's output, else {}.
+  Examples that read input (scanf in the course file or the listing) keep {}: their transcript
+  shows the typed input, which the program itself never prints.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import sys
+import unicodedata
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import extract  # noqa: E402
+
+KEY = re.compile(r"^(\d{2})\.(\d{2})([a-z])$")
+
+
+def report_dict():
+    return {"margin_other": [], "stray_fig": {}, "dropped_figs": [], "render": [], "crosspage": [], "label_dup": [],
+            "label_nobox": [], "label_fixed": [], "sec_heading_missing": []}
+
+
+def load_content(content):
+    """-> (key -> data, highest page of an existing example)"""
+    known = {}
+    for f in glob.glob(os.path.join(content, "*.json")):
+        with open(f, encoding="utf-8") as fh:
+            d = json.load(fh)
+        m = re.match(r"^(\d{2}\.\d{2})\s*([a-z])\)$", d["label"])
+        known[m.group(1) + m.group(2)] = d
+    return known, max((d["page"] for d in known.values()), default=0)
+
+
+def section_key(num, key):
+    """The key with the section's number in front: "04.07o" in section 7.4 is 07.04o."""
+    parts = num.split(".") if num else []
+    if len(parts) != 2:
+        return key
+    return f"{int(parts[0]):02d}.{int(parts[1]):02d}{key[-1]}"
+
+
+def course_ids(course):
+    if not course or not os.path.isdir(course):
+        return {}
+    out = {}
+    for n in os.listdir(course):
+        n = unicodedata.normalize("NFC", n)
+        m = re.match(r"^(\d{2}\.\d{2}[a-z])(_|$)", n)
+        if m and os.path.isdir(os.path.join(course, n)):
+            out[m.group(1)] = n
+    return out
+
+
+def find_new(blocks, voc, known, last_page):
+    """Labelled listings on pages after `last_page` whose key has no JSON, in script order."""
+    h1 = h2 = None
+    new, fixed = [], []
+    for b in blocks:
+        if b["k"] == "h1":
+            h1, h2 = extract.join_lines(b["raw"], voc), None
+        elif b["k"] == "h2":
+            h2 = extract.join_lines(b["raw"], voc)
+        elif b["k"] == "box" and b["ex"] and b["printed"] > last_page and b["ex"] not in known:
+            section = h2 or h1 or ""
+            key = section_key(extract.sec_num(section), b["ex"])
+            if key != b["ex"]:
+                fixed.append((b["ex"], key, b["printed"]))
+            if key in known or any(n["key"] == key for n in new):
+                continue
+            listing = "\n".join(b["box"].get("lines") or [])
+            new.append({"key": key, "page": b["printed"], "section": section, "listing": listing})
+    return new, fixed
+
+
+def stub(ex, cid):
+    m = KEY.match(ex["key"])
+    return {"id": cid, "label": f"{m.group(1)}.{m.group(2)} {m.group(3)})", "section": ex["section"],
+            "page": ex["page"], "task": "", "expected": {}, "explain": "", "figures": []}
+
+
+def prog_runs(text, cmd):
+    """Outputs of the terminal commands that match `cmd` (a regex on the command after the prompt)."""
+    outs, cur, in_sh = [], None, False
+    for line in text.split("\n"):
+        if line.startswith("```sh"):
+            in_sh = True
+            continue
+        if line.startswith("```"):
+            in_sh = False
+            if cur is not None:
+                outs.append(cur)
+            cur = None
+            continue
+        if not in_sh:
+            continue
+        m = extract.PROMPT.match(line)
+        if m:
+            if cur is not None:
+                outs.append(cur)
+            cur = [] if re.search(cmd, line[m.end():]) else None
+        elif cur is not None:
+            cur.append(re.sub(r"\s{2}#.*$", "", line).rstrip())
+    if cur is not None:
+        outs.append(cur)
+    return ["\n".join(o).rstrip() for o in outs]
+
+
+ADDRESS = re.compile(r"0x[0-9a-fA-F]{8,}")
+
+
+def expected_of(explain):
+    runs = prog_runs(explain, r"^\s*\./p(\s|$)")
+    if runs:
+        # an address differs on every run and machine: no fixed output to compare
+        return {} if ADDRESS.search(runs[-1]) else {"p.c": runs[-1]}
+    comp = [o for o in prog_runs(explain, r"\bp\.c\b") if o.strip()]
+    return {"p.c": comp[-1]} if comp else {}
+
+
+def reads_input(course, cid, listing):
+    path = os.path.join(course, cid, "p.c") if course else None
+    if path and os.path.isfile(path):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            if "scanf" in fh.read():
+                return True
+    return "scanf" in listing
+
+
+def run_extract(pdfs, content):
+    old = sys.argv
+    sys.argv = ["extract.py", "--pdfs", pdfs, "--content", content, "--kind", "Angabe"]
+    try:
+        extract.main()
+    finally:
+        sys.argv = old
+
+
+def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pdfs", required=True)
+    ap.add_argument("--content", default=os.path.join(here, "..", "content"))
+    ap.add_argument("--course", help="the course repository, for the folder names (ids)")
+    ap.add_argument("--no-write", action="store_true")
+    a = ap.parse_args()
+    known, last_page = load_content(a.content)
+    figs = {}
+    for d in known.values():
+        for fg in d.get("figures") or []:
+            figs.setdefault(fg["page"], []).append(fg)
+    pdfpages, _ = extract.load_pdfs(a.pdfs, "Angabe")
+    report = report_dict()
+    pages = [extract.parse_page(pn, *pdfpages[pn], figs.get(pn, []), report) for pn in sorted(pdfpages)]
+    voc = extract.build_vocab(pages, [d.get(k, "") for d in known.values() for k in ("task", "explain")])
+    new, fixed = find_new(extract.assemble(pages, voc, report), voc, known, last_page)
+    names = course_ids(a.course)
+    log = sys.stderr
+    for old, key, pn in fixed:
+        print(f"label {old} on page {pn} read as {key} (section number)", file=log)
+    for ex in new:
+        ex["id"] = names.get(ex["key"], ex["key"])
+        print(f"new {ex['id']} (page {ex['page']}, {ex['section']})", file=log)
+    if a.no_write or not new:
+        return
+    for ex in new:
+        with open(os.path.join(a.content, ex["id"] + ".json"), "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(stub(ex, ex["id"]), fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+    run_extract(a.pdfs, a.content)
+    for ex in new:
+        path = os.path.join(a.content, ex["id"] + ".json")
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if reads_input(a.course, ex["id"], ex["listing"]):
+            print(f"{ex['id']}: reads input, expected left empty", file=log)
+        else:
+            d["expected"] = expected_of(d.get("explain", ""))
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(d, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+
+
+if __name__ == "__main__":
+    main()

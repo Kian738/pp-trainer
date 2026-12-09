@@ -64,6 +64,19 @@ uv run --no-project python -I tools/solutions.py --content content --loesung <sc
 `solutions.py` writes `solution` and `answer` into the existing content files (`--no-write`
 only reports). Nothing of the Angabe text is changed.
 
+## New chapters
+`extract.py` only fills existing JSONs; the pages of a new script PDF would land in the last
+example's `explain`. Before the Lösung step above, add their examples:
+
+```
+uv run --no-project python -I tools/newexamples.py --pdfs <folder> --course <course repo>
+```
+
+It writes one JSON per labelled listing after the last known example (id = the course folder,
+label prefix from the section number, `expected` = the last `./p` output of the explanation;
+programs that read input keep `{}`), then runs `extract.py`. Afterwards run the Lösung step
+and `tools/skeleton.py`, so `pp-import` builds the new examples too.
+
 ## What goes where
 - `task`: from the start of the example's section (or from the end of the previous example
   when it is in the same section) up to this example's own listing. The listing itself is

@@ -1054,8 +1054,8 @@ def main():
     summary = []
     # page markers
     pm = [int(m.group(1)) for m in re.finditer(r"^@page (\d+)$", script, re.M)]
-    pm_ok = sorted(pm) == list(range(69, 187))
-    summary.append(f"@page markers: {len(pm)} (expected 118, each once: {pm_ok})")
+    pm_ok = sorted(pm) == list(range(nums[0], nums[-1] + 1))
+    summary.append(f"@page markers: {len(pm)} (expected {nums[-1] - nums[0] + 1}, each once: {pm_ok})")
 
     # write
     if not a.no_write:
