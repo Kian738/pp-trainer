@@ -2159,7 +2159,7 @@
     "explain": "",
     "figures": [],
     "line": 0,
-    "answer": null
+    "solution": null
    }
   },
   {
@@ -2267,7 +2267,8 @@
     "explain": "",
     "figures": [],
     "line": 0,
-    "solution": null
+    "solution": null,
+    "stdin": "j j j n"
    }
   },
   {
@@ -2690,7 +2691,6 @@
   "000123",
   "005",
   "01234",
-  "018lx",
   "01a-1",
   "01b_quadgleich",
   "02a_funktionsdeklaration",
@@ -3199,7 +3199,6 @@
   "aufzuheben",
   "auto",
   "bedingte",
-  "behandeln",
   "betreffende",
   "breit",
   "bus",
@@ -3288,7 +3287,6 @@
   "large",
   "later",
   "ld",
-  "lineare",
   "linux00",
   "lld",
   "llu",
@@ -3322,7 +3320,6 @@
   "pro",
   "ptrdiff_t",
   "push",
-  "quadratische",
   "qualifiziert",
   "qualifizierten",
   "rbp",

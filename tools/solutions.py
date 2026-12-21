@@ -6,6 +6,8 @@ content folder and on the Lösung (`--kind Lösung`) into a scratch folder, then
 
 - `solution`: the example's own listing (`@ex`) as the Lösung has it, when it differs from the
   Angabe's: the complete program, to build and compare with.
+  A listing that is one function of a file split over several listings gets the other
+  functions and main from the explanation (`whole_program`).
 - `answer`: the blocks the Lösung adds to or changes in the example's `task` and `explain`
   (written answers, filled code boxes), as markup in the content format.
 
@@ -35,6 +37,30 @@ def fix_solution(ex_id, text):
             for wrong, right in pairs:
                 text = text.replace(wrong, right)
     return text
+
+
+FUNC = re.compile(r"^[A-Za-z_][\w \t*]*\b\w+\s*\([^;{}]*\)\s*$")
+
+
+def whole_program(sol, explain):
+    """A listing that is only one function of the file (09.05a: read_vector; scale_vector,
+    print_vector and main follow as further listings) becomes the whole program: the function
+    listings of the Lösung's explanation after it, in order, up to main, and <stdio.h> in front.
+    Anything else is returned as it is."""
+    if not sol or re.search(r"\bmain\s*\(", sol) or not FUNC.match(sol.split("\n", 1)[0]):
+        return sol
+    parts = [sol.rstrip("\n")]
+    for b in blocks(explain):
+        lines = b.split("\n")
+        if not lines[0].startswith("```c") or len(lines) < 3 or not FUNC.match(lines[1]):
+            continue
+        parts.append("\n".join(lines[1:-1]).rstrip("\n"))
+        if re.search(r"\bmain\s*\(", lines[1]):
+            break
+    if not re.search(r"\bmain\s*\(", parts[-1].split("\n", 1)[0]):
+        return sol
+    head = "" if "#include" in sol else "#include <stdio.h>\n\n"
+    return head + "\n\n".join(parts) + "\n"
 
 
 def blocks(text):
@@ -109,7 +135,7 @@ def main():
         e = json.load(open(g, encoding="utf-8"))
         i = d["id"]
         sol = new_l.get(i) if new_l.get(i) is not None and norm(new_l[i]) != norm(old_l.get(i, "")) else None
-        sol = fix_solution(i, sol) if sol else sol
+        sol = whole_program(fix_solution(i, sol), e.get("explain")) if sol else sol
         ans = added(d.get("task"), e.get("task")) + added(d.get("explain"), e.get("explain"))
         for k, v in (("solution", sol), ("answer", "\n\n".join(ans) if ans else None)):
             if v:

@@ -644,6 +644,16 @@ def marked(text, styles):
     return "".join(out)
 
 
+def continues(prev, box):
+    """A listing broken over a page: the page's first box goes on with the line numbers of the
+    previous page's last box (08.01b: lines 1-13 on p. 238, 14-... on p. 239)."""
+    if prev.get("type") != "c" or box.get("type") != "c":
+        return False
+    last = [r["num"] for r in prev.get("rowinfo", []) if r["num"] is not None]
+    first = [r["num"] for r in box.get("rowinfo", []) if r["num"] is not None]
+    return bool(last and first) and int(first[0]) == int(last[-1]) + 1
+
+
 def assemble(pages, voc, report):
     out = []
     pending = []
@@ -677,6 +687,14 @@ def assemble(pages, voc, report):
             elif k == "fig":
                 out.append({"k": "fig", "file": b["file"], "cap": b["cap"]})
             elif k == "box":
+                # the last block before this page (a listing over three pages leaves only markers)
+                prevb = next((x for x in reversed(out) if x["k"] != "page"), None) if bi == 0 else None
+                if prevb and prevb["k"] == "box" and continues(prevb["box"], b["box"]):
+                    prevb["box"]["lines"] = prevb["box"]["lines"] + b["box"]["lines"]
+                    prevb["box"]["rowinfo"] = prevb["box"]["rowinfo"] + b["box"]["rowinfo"]
+                    prevb["box"]["empty"] = prevb["box"]["empty"] and b["box"]["empty"]
+                    report["crosspage"].append(p["printed"])
+                    continue
                 out.append({"k": "box", "box": b["box"], "y": b["y"], "printed": p["printed"], "ex": None})
         boxes = [x for x in out if x["k"] == "box" and x["printed"] == p["printed"]]
         for lab in p["labels"]:
@@ -832,13 +850,24 @@ def segment(blocks, lines, exs, report):
             T = lo if (same or i == 0) else None
         else:
             after = [j for j in R if j > boxes_in[-1] and is_cand(blocks[j])]
-            T = after[0] if after else L
+            # No heading after the last box, but one after the previous example's last run: the
+            # boxes below it illustrate the new topic ("### Mehrdimensionale Arrays", `char a[4][4];`
+            # before 09.03e), so the task starts at the heading.
+            runs = [j for j in boxes_in if (blocks[j].get("box") or {}).get("type") == "sh"]
+            heads = [j for j in R if (not runs or j > runs[-1]) and blocks[j]["k"] in ("h2", "h3")]
+            T = after[0] if after else (heads[0] if same and heads else L)
         # With no question or heading after the last box, the paragraphs between that box and the
         # listing ("Betrachten Sie den nachfolgenden Code.") are the task; the previous example's
         # explanation keeps them too.
         lead = None
         if boxes_in and same and T == L:
-            lead = next((j for j in R if j > boxes_in[-1] and blocks[j]["k"] != "page"), None)
+            # after the last box or figure: a figure ends the previous explanation (09.03e), unless
+            # the paragraph before it announces it ("Nachfolgende Abbildung zeigt ...", 05.09f)
+            def ends(j):
+                pv = next((x for x in range(j - 1, lo - 1, -1) if blocks[x]["k"] != "page"), None)
+                return pv is None or not (blocks[pv]["k"] == "p" and re.search(r"\b(nach)?folgend", blocks[pv]["text"], re.I))
+            last = max([boxes_in[-1]] + [j for j in R if j > boxes_in[-1] and blocks[j]["k"] == "fig" and ends(j)])
+            lead = next((j for j in R if j > last and blocks[j]["k"] != "page"), None)
             # A sentence broken by a code box ("Bindet man <complex.h> ein, [box] stehen ...") starts
             # before that box.
             while (lead is not None and lead - 2 >= lo and blocks[lead]["k"] == "p" and blocks[lead]["text"][:1].islower()

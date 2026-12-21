@@ -77,7 +77,14 @@ label prefix from the section number, `expected` = the last `./p` output of the 
 programs that read input or take arguments keep `{}`), renames an example named by its key alone
 once the course has its folder, then runs `extract.py`. Afterwards run the Lösung step,
 `newexamples.py --after-solutions --content content --pdfs <folder>` (clears `expected` where
-only the solution reads input) and `tools/skeleton.py`, so `pp-import` builds the new examples too.
+only the solution reads input, and sets `stdin` from the book's first run for a program that
+reads in a loop, such as 08.04b's "Nochmal ausgeben? (j/n)", which would otherwise run until
+pp stops it) and `tools/skeleton.py`, so `pp-import` builds the new examples too.
+
+A listing broken over a page goes on as one listing when its line numbers go on (08.01b:
+1–13 on p. 238, 14– on p. 239). A program printed as several listings, one per function
+(09.05a), gets the whole file as `solution`: the first listing, the function listings of the
+explanation up to `main`, and `#include <stdio.h>` in front when the first has no include.
 
 ## What goes where
 - `task`: from the start of the example's section (or from the end of the previous example
@@ -87,6 +94,9 @@ only the solution reads input) and `tools/skeleton.py`, so `pp-import` builds th
 - `explain`: from the end of the own listing up to the next example's text. The terminal box
   that compiles and runs the program and shows its output is the answer, so it is in `explain`,
   never in `task`; `explain` is shown only after a run.
+  A heading after the previous example's last run starts the next task (`### Mehrdimensionale
+  Arrays` before 09.03e), and so does the text after a figure that closes an explanation,
+  unless the text before the figure announces it ("Nachfolgende Abbildung …").
 - `before`: the text between the previous example and `task` (often a whole earlier chapter).
   The task panel shows one line for it; a click opens the reader there.
 
