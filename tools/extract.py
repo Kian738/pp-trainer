@@ -855,7 +855,10 @@ def segment(blocks, lines, exs, report):
             # before 09.03e), so the task starts at the heading.
             runs = [j for j in boxes_in if (blocks[j].get("box") or {}).get("type") == "sh"]
             heads = [j for j in R if (not runs or j > runs[-1]) and blocks[j]["k"] in ("h2", "h3")]
-            T = after[0] if after else (heads[0] if same and heads else L)
+            # The example's own question before its boxes ("b) Erweitern Sie ...", then the book's
+            # run, then the listing: 08.02b) starts the task.
+            own = [j for j in R if j < boxes_in[-1] and is_q(blocks[j]) and blocks[j]["text"][0] == ex["id"][5:6]]
+            T = after[0] if after else (own[-1] if own else (heads[0] if same and heads else L))
         # With no question or heading after the last box, the paragraphs between that box and the
         # listing ("Betrachten Sie den nachfolgenden Code.") are the task; the previous example's
         # explanation keeps them too.

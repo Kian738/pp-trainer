@@ -1925,11 +1925,14 @@
     "section": "7.4 Operatoren",
     "page": 223,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "a: b: a * b: 65"
+    },
     "explain": "",
     "figures": [],
     "line": 0,
-    "before": null
+    "before": null,
+    "stdin": "13 5"
    }
   },
   {
@@ -1940,11 +1943,14 @@
     "section": "7.4 Operatoren",
     "page": 224,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "a: b: c: 5"
+    },
     "explain": "",
     "figures": [],
     "line": 0,
-    "solution": null
+    "solution": null,
+    "stdin": "75 7"
    }
   },
   {
@@ -2110,10 +2116,13 @@
     "section": "7.4 Operatoren",
     "page": 234,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "a: Variable a ist kleiner Null"
+    },
     "explain": "",
     "figures": [],
-    "line": 0
+    "line": 0,
+    "stdin": "-456"
    }
   },
   {
@@ -2155,11 +2164,14 @@
     "section": "8.1 if, else if und else",
     "page": 238,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "a: b: c: Jedes x ist eine Lösung!"
+    },
     "explain": "",
     "figures": [],
     "line": 0,
-    "solution": null
+    "solution": null,
+    "stdin": "0 0 0"
    }
   },
   {
@@ -2184,11 +2196,14 @@
     "section": "8.2 switch, case und break",
     "page": 244,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "x: y: \n+ Addieren\n- Subtrahieren\n* Multiplizieren\n/ Dividieren\n\nAuswahl: 9.00 / 2.00 = 4.50"
+    },
     "explain": "",
     "figures": [],
     "line": 0,
-    "solution": null
+    "solution": null,
+    "stdin": "9 2 /"
    }
   },
   {
@@ -2263,7 +2278,9 @@
     "section": "8.4 Die do-while-Schleife",
     "page": 252,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "Hallo!\nNochmal ausgeben? (j/n): Hallo!\nNochmal ausgeben? (j/n): Hallo!\nNochmal ausgeben? (j/n): Hallo!\nNochmal ausgeben? (j/n):"
+    },
     "explain": "",
     "figures": [],
     "line": 0,
@@ -2326,11 +2343,14 @@
     "section": "8.5 Die for-Schleife",
     "page": 255,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "Dezimalzahl: 11111111111111111111111110000101"
+    },
     "explain": "",
     "figures": [],
     "line": 0,
-    "solution": null
+    "solution": null,
+    "stdin": "-123"
    }
   },
   {
@@ -2511,7 +2531,12 @@
     "expected": {},
     "explain": "",
     "figures": [],
-    "line": 0
+    "line": 0,
+    "args": [
+     "eins",
+     "zwei",
+     "drei"
+    ]
    }
   },
   {
@@ -2527,7 +2552,12 @@
     "figures": [],
     "line": 0,
     "solution": null,
-    "answer": null
+    "answer": null,
+    "args": [
+     "eins",
+     "zwei",
+     "drei"
+    ]
    }
   },
   {
@@ -2538,11 +2568,20 @@
     "section": "9.4 Ende-Markierung bei Arrays – Parameter argc und argv",
     "page": 269,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "fünf\nvier\ndrei\nzwei\neins"
+    },
     "explain": "",
     "figures": [],
     "line": 0,
-    "solution": null
+    "solution": null,
+    "args": [
+     "eins",
+     "zwei",
+     "drei",
+     "vier",
+     "fünf"
+    ]
    }
   },
   {
@@ -2553,11 +2592,18 @@
     "section": "9.4 Ende-Markierung bei Arrays – Parameter argc und argv",
     "page": 269,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "eins\nzwei\ndrei"
+    },
     "explain": "",
     "figures": [],
     "line": 0,
-    "solution": null
+    "solution": null,
+    "args": [
+     "eins",
+     "zwei",
+     "drei"
+    ]
    }
   },
   {
@@ -2568,11 +2614,19 @@
     "section": "9.4 Ende-Markierung bei Arrays – Parameter argc und argv",
     "page": 270,
     "task": "",
-    "expected": {},
+    "expected": {
+     "p.c": "Summe: 781"
+    },
     "explain": "",
     "figures": [],
     "line": 0,
-    "solution": null
+    "solution": null,
+    "args": [
+     "17",
+     "234",
+     "522",
+     "8"
+    ]
    }
   },
   {
@@ -2958,6 +3012,7 @@
   "240",
   "242",
   "243",
+  "244",
   "245",
   "246",
   "2469",

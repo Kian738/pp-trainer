@@ -1,5 +1,5 @@
 """Import fixes from the review of chapters 08/09: a listing broken over a page, the task start
-after a figure or a new heading, and `stdin` from the book's run.
+after a figure or a new heading.
 Run: uv run --no-project --python 3.14 --with pymupdf==2.2 python -I tools/test_review_fixes.py"""
 import os
 from collections import defaultdict
@@ -8,7 +8,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract  # noqa: E402
-from newexamples import reads_in_loop, stdin_of  # noqa: E402
 
 
 def box(first, last, typ="c"):
@@ -59,22 +58,22 @@ class TaskStart(unittest.TestCase):
         self.assertTrue(res["09.03f"]["task"].startswith("Nachfolgende Abbildung"))
 
 
-LOOP = 'int main(void)\n{\n    char c;\n    do\n    {\n        printf("Nochmal? (j/n): ");\n        scanf(" %c", &c);\n    } while(c != \'n\');\n}\n'
-ONCE = 'int main(void)\n{\n    int x;\n    printf("Zahl: ");\n    scanf("%d", &x);\n    for(int i = 0; i < 3; i++)\n    {\n        printf("%d", x);\n    }\n}\n'
-RUN = "```sh\nu@h:~$ ./p\nNochmal? (j/n): j\nNochmal? (j/n): n\nu@h:~$ ./p\nNochmal? (j/n): x\n```"
+class OwnQuestionBeforeTheRun(unittest.TestCase):
+    """08.02a's question a), then b), the book's run of 08.02b, then 08.02b's listing."""
 
-
-class StdinFromTheRun(unittest.TestCase):
-    def test_a_loop_that_reads_gets_the_first_runs_answers(self):
-        self.assertTrue(reads_in_loop(LOOP))
-        self.assertEqual(stdin_of(LOOP, RUN), "j n")
-
-    def test_a_single_read_stays_his_input(self):
-        self.assertFalse(reads_in_loop(ONCE))
-        self.assertIsNone(stdin_of(ONCE, "```sh\nu@h:~$ ./p\nZahl: 5\n555\n```"))
-
-    def test_no_run_no_stdin(self):
-        self.assertIsNone(stdin_of(LOOP, "Kein Lauf."))
+    def test_the_own_question_starts_the_task(self):
+        spec = [("box", "@ex a"), ("p", "a) Führen Sie aus."), ("p", "b) Erweitern Sie."), ("box", "$ ./p"), ("box", "@ex b")]
+        lines, blocks = [], []
+        for k, text in spec:
+            b = {"k": k, "text": text, "s": len(lines), "e": len(lines) + 1}
+            if k == "box":
+                b["box"] = {"type": "sh" if text.startswith("$") else "c"}
+            blocks.append(b)
+            lines.append(text)
+        exs = [{"id": f"08.02{x}", "section": "08.02 switch", "bi": i} for x, i in (("a", 0), ("b", 4))]
+        res = extract.segment(blocks, lines, exs, defaultdict(list))
+        self.assertEqual(res["08.02b"]["task"], "b) Erweitern Sie.\n$ ./p")
+        self.assertNotIn("Erweitern", res["08.02a"]["explain"])
 
 
 if __name__ == "__main__":

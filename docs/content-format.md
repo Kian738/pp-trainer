@@ -27,6 +27,17 @@ gitignored `content/` folder (never in git). This file only describes the format
     it, the run needs no question. If gcc warns `-Wuninitialized` or `-Wmaybe-uninitialized`,
     a mismatch of the output is not marked wrong: the result says "Wert zufällig (nicht
     initialisiert)".
+  - `args`: the command-line arguments the program is run with, a list of strings
+    (`["eins", "zwei", "drei"]`); default empty. The import takes them from the book's call
+    (`$ ./p eins zwei drei`, 09.04).
+
+The import fills `args`, `stdin` and `expected` from the book's last run of the program
+(`runinputs.py`, in `newexamples.py --after-solutions`): the call gives `args`; the text typed
+after a prompt the program prints (`a: 0`) gives `stdin`, all inputs of the run joined by
+spaces; the run's output without that typed text gives `expected` (left `{}` when it shows an
+address). `stdin` is left out where the line breaks of the input matter: `fgets`, `gets`,
+`getchar`, `getc`, `%[`, a bare `"%c"` or a width (`%5s`, the scanf buffer examples 06.05f-h),
+and where a typed input has a space. Without a run in the script both stay empty.
 
 Every new field is optional. Old content files without markup still render as plain text.
 
@@ -77,9 +88,8 @@ label prefix from the section number, `expected` = the last `./p` output of the 
 programs that read input or take arguments keep `{}`), renames an example named by its key alone
 once the course has its folder, then runs `extract.py`. Afterwards run the Lösung step,
 `newexamples.py --after-solutions --content content --pdfs <folder>` (clears `expected` where
-only the solution reads input, and sets `stdin` from the book's first run for a program that
-reads in a loop, such as 08.04b's "Nochmal ausgeben? (j/n)", which would otherwise run until
-pp stops it) and `tools/skeleton.py`, so `pp-import` builds the new examples too.
+only the solution reads input, then sets `args`, `stdin` and `expected` from the book's run, see
+`args` above) and `tools/skeleton.py`, so `pp-import` builds the new examples too.
 
 A listing broken over a page goes on as one listing when its line numbers go on (08.01b:
 1–13 on p. 238, 14– on p. 239). A program printed as several listings, one per function
@@ -97,6 +107,9 @@ explanation up to `main`, and `#include <stdio.h>` in front when the first has n
   A heading after the previous example's last run starts the next task (`### Mehrdimensionale
   Arrays` before 09.03e), and so does the text after a figure that closes an explanation,
   unless the text before the figure announces it ("Nachfolgende Abbildung …").
+  The example's own question before its listing starts its task even when the book's run
+  comes between them (08.02b: "b) Erweitern Sie …", the run, then the listing); that run is
+  the specification and stays in `task`.
 - `before`: the text between the previous example and `task` (often a whole earlier chapter).
   The task panel shows one line for it; a click opens the reader there.
 

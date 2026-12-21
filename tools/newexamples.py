@@ -31,6 +31,8 @@ import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract  # noqa: E402
+import runinputs  # noqa: E402
+import solutions  # noqa: E402
 
 KEY = re.compile(r"^(\d{2})\.(\d{2})([a-z])$")
 
@@ -201,63 +203,6 @@ def drop_input_expected(content):
     return done
 
 
-PROMPT = re.compile(r'printf\s*\(\s*"((?:[^"\\%]|\\.)*? )"')
-
-
-def reads_in_loop(code):
-    """A read call inside a do/while/for body: the program asks until a certain answer."""
-    depth, loops = 0, []
-    for m in re.finditer(r"\b(do|while|for)\b[^;{]*\{|\{|\}|" + READS.pattern, code):
-        t = m.group(0)
-        if t.endswith("{"):
-            depth += 1
-            if m.group(1):
-                loops.append(depth)
-        elif t == "}":
-            if loops and loops[-1] == depth:
-                loops.pop()
-            depth -= 1
-        elif loops:
-            return True
-    return False
-
-
-def stdin_of(code, explain):
-    """What the book types into its first run, as one line: the text after each prompt the
-    program prints ("Nochmal ausgeben? (j/n): j"). Only for a program that reads in a loop
-    (08.04b): with no answer that ends the loop it runs until pp stops it, and his own
-    input is not the point there. None otherwise."""
-    if not reads_in_loop(code):
-        return None
-    prompts = [p for p in PROMPT.findall(code) if p.strip()]
-    runs = re.split(r"\$ \./\S+[^\n]*\n", explain or "")
-    if len(runs) < 2:
-        return None
-    typed = []
-    for ln in re.split(r"\n[^\n]*\$ |\n```", runs[1])[0].split("\n"):
-        p = next((p for p in prompts if ln.startswith(p) and len(ln) > len(p)), None)
-        if p:
-            typed.append(ln[len(p):])
-    return " ".join(typed) or None
-
-
-def set_stdin(content):
-    """After solutions.py: `stdin` from the book's run where stdin_of gives one. -> [(id, stdin)]"""
-    done = []
-    for f in sorted(glob.glob(os.path.join(content, "*.json"))):
-        with open(f, encoding="utf-8") as fh:
-            d = json.load(fh)
-        s = d.get("stdin") is None and stdin_of(d.get("solution") or "", d.get("explain"))
-        if not s:
-            continue
-        d["stdin"] = s
-        with open(f, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(d, fh, ensure_ascii=False, indent=2)
-            fh.write("\n")
-        done.append((d["id"], s))
-    return done
-
-
 def run_extract(pdfs, content):
     old = sys.argv
     sys.argv = ["extract.py", "--pdfs", pdfs, "--content", content, "--kind", "Angabe"]
@@ -275,13 +220,15 @@ def main():
     ap.add_argument("--course", help="the course repository, for the folder names (ids)")
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--after-solutions", action="store_true",
-                    help="only clear `expected` where the solution reads input or arguments, set `stdin`")
+                    help="only clear `expected` where the solution reads input or arguments, set args/stdin/expected from the book's run")
     a = ap.parse_args()
     if a.after_solutions:
         for cid, why in drop_input_expected(a.content):
             print(f"{cid}: solution {why}, expected cleared", file=sys.stderr)
-        for cid, s in set_stdin(a.content):
-            print(f"{cid}: stdin {s!r}", file=sys.stderr)
+        with open(os.path.join(a.content, "script.md"), encoding="utf-8") as fh:
+            listings = solutions.listings(fh.read())
+        for cid, new in runinputs.apply(a.content, listings):
+            print(f"{cid}: {new}", file=sys.stderr)
         return
     known, last_page = load_content(a.content)
     figs = {}
