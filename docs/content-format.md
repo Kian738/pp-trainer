@@ -72,10 +72,12 @@ example's `explain`. Before the Lösung step above, add their examples:
 uv run --no-project python -I tools/newexamples.py --pdfs <folder> --course <course repo>
 ```
 
-It writes one JSON per labelled listing after the last known example (id = the course folder,
+It writes one JSON per labelled listing from the last known example on (id = the course folder,
 label prefix from the section number, `expected` = the last `./p` output of the explanation;
-programs that read input keep `{}`), then runs `extract.py`. Afterwards run the Lösung step
-and `tools/skeleton.py`, so `pp-import` builds the new examples too.
+programs that read input or take arguments keep `{}`), renames an example named by its key alone
+once the course has its folder, then runs `extract.py`. Afterwards run the Lösung step,
+`newexamples.py --after-solutions --content content --pdfs <folder>` (clears `expected` where
+only the solution reads input) and `tools/skeleton.py`, so `pp-import` builds the new examples too.
 
 ## What goes where
 - `task`: from the start of the example's section (or from the end of the previous example
