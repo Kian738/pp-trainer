@@ -110,6 +110,10 @@ explanation up to `main`, and `#include <stdio.h>` in front when the first has n
   The example's own question before its listing starts its task even when the book's run
   comes between them (08.02b: "b) Erweitern Sie …", the run, then the listing); that run is
   the specification and stays in `task`.
+  A question with the example's own letter right after its listing belongs to its `task`, and so
+  does prose between the listing and that question (08.02a: "Für die Auswahlkonstanten …",
+  then "a) Führen Sie das obige Program … aus") when the next example has its own question
+  or heading after it; otherwise the question is the next example's, misnumbered (04.05d).
 - `before`: the text between the previous example and `task` (often a whole earlier chapter).
   The task panel shows one line for it; a click opens the reader there.
 

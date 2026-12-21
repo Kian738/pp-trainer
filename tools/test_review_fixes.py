@@ -59,10 +59,10 @@ class TaskStart(unittest.TestCase):
 
 
 class OwnQuestionBeforeTheRun(unittest.TestCase):
-    """08.02a's question a), then b), the book's run of 08.02b, then 08.02b's listing."""
+    """08.02a, prose and its question a), then b), the book's run of 08.02b, then 08.02b's listing."""
 
-    def test_the_own_question_starts_the_task(self):
-        spec = [("box", "@ex a"), ("p", "a) Führen Sie aus."), ("p", "b) Erweitern Sie."), ("box", "$ ./p"), ("box", "@ex b")]
+    def setUp(self):
+        spec = [("box", "@ex a"), ("p", "Für die Konstanten gilt."), ("p", "a) Führen Sie aus."), ("p", "b) Erweitern Sie."), ("box", "$ ./p"), ("box", "@ex b")]
         lines, blocks = [], []
         for k, text in spec:
             b = {"k": k, "text": text, "s": len(lines), "e": len(lines) + 1}
@@ -70,10 +70,28 @@ class OwnQuestionBeforeTheRun(unittest.TestCase):
                 b["box"] = {"type": "sh" if text.startswith("$") else "c"}
             blocks.append(b)
             lines.append(text)
-        exs = [{"id": f"08.02{x}", "section": "08.02 switch", "bi": i} for x, i in (("a", 0), ("b", 4))]
-        res = extract.segment(blocks, lines, exs, defaultdict(list))
+        exs = [{"id": f"08.02{x}", "section": "08.02 switch", "bi": i} for x, i in (("a", 0), ("b", 5))]
+        self.res = extract.segment(blocks, lines, exs, defaultdict(list))
+
+    def test_the_own_question_starts_the_task(self):
+        res = self.res
         self.assertEqual(res["08.02b"]["task"], "b) Erweitern Sie.\n$ ./p")
         self.assertNotIn("Erweitern", res["08.02a"]["explain"])
+
+    def test_the_question_after_prose_belongs_to_the_task(self):
+        res = self.res
+        self.assertTrue(res["08.02a"]["task"].endswith("Für die Konstanten gilt.\na) Führen Sie aus."))
+        self.assertEqual(res["08.02a"]["explain"], "")
+
+    def test_a_question_right_before_the_next_listing_is_the_next_ones(self):
+        lines = ["@ex c", "Mit Operatoren.", "c) Im Verzeichnis 04.05 d).", "@ex d"]
+        blocks = [{"k": k, "text": t, "s": n, "e": n + 1} for n, (k, t) in enumerate(zip(("box", "p", "p", "box"), lines))]
+        for b in (blocks[0], blocks[3]):
+            b["box"] = {"type": "c"}
+        exs = [{"id": f"04.05{x}", "section": "04.05 main", "bi": i} for x, i in (("c", 0), ("d", 3))]
+        res = extract.segment(blocks, lines, exs, defaultdict(list))
+        self.assertIn("c) Im Verzeichnis", res["04.05d"]["task"])
+        self.assertNotIn("Im Verzeichnis", res["04.05c"]["task"])
 
 
 if __name__ == "__main__":

@@ -831,11 +831,20 @@ def segment(blocks, lines, exs, report):
         a = ex["bi"] + 1
         while a < nxt and blocks[a]["k"] == "page":
             a += 1
-        if a < nxt and is_q(blocks[a]) and blocks[a]["text"][0] == ex["id"][5:6]:
-            b = a + 1
+        # prose about the listing may come first (08.02a: "Für die Auswahlkonstanten ...", then
+        # "a) Führen Sie das obige Program ... aus"); the task takes it along with the question
+        q = a
+        while q < nxt and (blocks[q]["k"] == "page" or (blocks[q]["k"] in ("p", "bullet") and not is_cand(blocks[q]))):
+            q += 1
+        # across prose only when the next example has its own question or heading after it; else
+        # the question is the next example's, misnumbered (04.05d's "c) Im Verzeichnis 04.05 d)")
+        if q > a and not any(is_cand(blocks[j]) for j in range(q + 1, nxt)):
+            q = a
+        if q < nxt and is_q(blocks[q]) and blocks[q]["text"][0] == ex["id"][5:6]:
+            b = q + 1
             while b < nxt and (blocks[b]["k"] == "page" or (blocks[b]["k"] in ("p", "bullet") and not is_cand(blocks[b]))):
                 b += 1
-            while b - 1 > a and blocks[b - 1]["k"] == "page":
+            while b - 1 > q and blocks[b - 1]["k"] == "page":
                 b -= 1
             post[i] = (a, b)
 
