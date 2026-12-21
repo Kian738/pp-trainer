@@ -25,6 +25,11 @@ impl App {
         given.or_else(|| self.state.inputs.get(name).cloned().filter(|_| self.reads_input())).map(|s| with_newline(&s))
     }
 
+    /// The program arguments the content gives the example's run (none for most).
+    pub(super) fn args_for(&self) -> Vec<String> {
+        self.content.as_ref().map(|c| c.args.clone()).unwrap_or_default()
+    }
+
     /// Does the code on screen read standard input, without the content giving it one?
     pub fn reads_input(&self) -> bool {
         self.content.as_ref().is_none_or(|c| c.stdin.is_none()) && crate::present::reads_stdin(&self.code)
@@ -62,7 +67,7 @@ impl App {
     fn start(&mut self, from_save: bool, stdin: Option<String>) -> Vec<Effect> {
         let (Some(e), Some(f)) = (self.current(), self.file_name()) else { return vec![] };
         let id = self.next_id + 1;
-        let job = Job { id, example: e.name.clone(), file: f.to_string(), path: self.src.path(&e.name, f), stdin };
+        let job = Job { id, example: e.name.clone(), file: f.to_string(), path: self.src.path(&e.name, f), stdin, args: self.args_for() };
         self.next_id = id;
         self.notice = from_save.then(|| format!("{} gespeichert", job.file));
         self.error = None;
@@ -94,7 +99,7 @@ impl App {
         let mut shown = self.file_name() == Some(job.file.as_str());
         self.results.insert(
             job.file.clone(),
-            FileResult { outcome, prediction: done.prediction, comparison, from_save: done.from_save, stdin: done.job.stdin.clone() },
+            FileResult { outcome, prediction: done.prediction, comparison, from_save: done.from_save, stdin: done.job.stdin.clone(), args: done.job.args.clone() },
         );
         self.marker.runs += 1;
         // A chain shows its result once it ended, whichever program ended it.

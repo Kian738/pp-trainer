@@ -112,3 +112,24 @@ fn a_value_that_was_never_set_is_no_mistake() {
     app.on_outcome(&job, ran("3\n"));
     assert_eq!(app.suggested(), Mark::Open);
 }
+
+#[test]
+fn the_contents_arguments_go_with_the_run_and_into_the_result() {
+    let src = FakeSource::with(&[(NAME, "p.c", "int main(int argc, char *argv[]) { return argc; }")]);
+    let content = MemContent::default();
+    content.put(NAME, "c", Content { args: vec!["eins".into(), "zwei".into()], ..Content::default() });
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+    let mut app = App::new(Box::new(src), Box::new(content), Box::new(MemStore::default()), Box::new(MemMarker::default()), day).unwrap();
+    let job = the_run(app.on_key(Key::Enter));
+    assert_eq!(job.args, ["eins", "zwei"]);
+    assert_eq!(job.stdin, None, "no question for arguments");
+    app.on_outcome(&job, ran("x\n"));
+    assert_eq!(app.result().unwrap().args, ["eins", "zwei"]);
+}
+
+#[test]
+fn an_example_without_arguments_runs_without_them_even_if_main_takes_argv() {
+    let mut app = app_with("int main(int argc, char *argv[]) { return argc; }", None);
+    let job = the_run(app.on_key(Key::Enter));
+    assert!(job.args.is_empty());
+}

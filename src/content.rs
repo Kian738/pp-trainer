@@ -49,6 +49,8 @@ pub struct Content {
     pub answer: String,
     /// What the example's program reads from its input; the run needs no question then.
     pub stdin: Option<String>,
+    /// Program arguments (`./p a b`) the example's run is given; empty: none.
+    pub args: Vec<String>,
 }
 
 /// The file with the whole script, next to the example files.
@@ -209,6 +211,16 @@ mod tests {
         assert_eq!(c.page, 0);
         assert!(c.expected.is_empty() && c.explain.is_empty());
         assert_eq!(c.figures[0].file, "a-1.png");
+    }
+
+    #[test]
+    fn args_default_to_none_and_are_read_in_order() {
+        let d = tmp("args");
+        std::fs::write(d.join("a.json"), r#"{"id":"a"}"#).unwrap();
+        std::fs::write(d.join("b.json"), r#"{"id":"b","args":["eins","zwei drei"]}"#).unwrap();
+        let src = FsContent { dirs: vec![d] };
+        assert!(src.get("a").unwrap().args.is_empty());
+        assert_eq!(src.get("b").unwrap().args, ["eins", "zwei drei"]);
     }
 
     #[test]

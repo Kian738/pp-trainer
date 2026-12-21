@@ -58,7 +58,7 @@ pub trait Toolchain: Send + Sync {
     }
     /// `stdin` is what the program reads (closed after it); `None` gives it an empty input.
     /// `cancel` turns true when a newer run is waiting: the program is stopped at once.
-    fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, cancel: Cancel) -> io::Result<Ran>;
+    fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, args: &[String], cancel: Cancel) -> io::Result<Ran>;
 }
 
 /// Everything the trainer shows about one run.
@@ -97,11 +97,16 @@ pub fn execute(tc: &dyn Toolchain, src: &Path, build_dir: &Path) -> Outcome {
 
 /// [`execute`] that stops the program as soon as `cancel` says so.
 pub fn execute_cancellable(tc: &dyn Toolchain, src: &Path, build_dir: &Path, cancel: Cancel) -> Outcome {
-    execute_with_input(tc, src, build_dir, None, cancel)
+    execute_with_args(tc, src, build_dir, None, &[], cancel)
 }
 
 /// [`execute_cancellable`] with `stdin` as the program's input.
 pub fn execute_with_input(tc: &dyn Toolchain, src: &Path, build_dir: &Path, stdin: Option<&str>, cancel: Cancel) -> Outcome {
+    execute_with_args(tc, src, build_dir, stdin, &[], cancel)
+}
+
+/// [`execute_with_input`] that also starts the program with `args` (`./p a b`).
+pub fn execute_with_args(tc: &dyn Toolchain, src: &Path, build_dir: &Path, stdin: Option<&str>, args: &[String], cancel: Cancel) -> Outcome {
     let src = &plain(src);
     // An unchanged file is not compiled again (see `build`).
     let (compiled, exe) = match build::ensure(tc, src, &plain(build_dir)) {
@@ -124,7 +129,7 @@ pub fn execute_with_input(tc: &dyn Toolchain, src: &Path, build_dir: &Path, stdi
         return Outcome { diags, raw_error, explained, hint, ..Outcome::default() };
     }
     let cwd = src.parent().unwrap_or(Path::new("."));
-    match tc.run(&exe, cwd, stdin, cancel) {
+    match tc.run(&exe, cwd, stdin, args, cancel) {
         Ok(run) => Outcome { diags, run: Some(run), ..Outcome::default() },
         Err(e) => Outcome { diags, problem: Some(format!("Start fehlgeschlagen: {e}")), ..Outcome::default() },
     }
@@ -165,6 +170,8 @@ pub mod fake {
         pub calls: Mutex<Vec<String>>,
         /// The input of the last run.
         pub stdin: Mutex<Option<String>>,
+        /// The arguments of the last run.
+        pub args: Mutex<Vec<String>>,
         /// Leaves a file at the exe path like a real gcc (the cache checks for it).
         pub write_exe: bool,
     }
@@ -178,9 +185,10 @@ pub mod fake {
             }
             self.compile.lock().unwrap().take().unwrap_or(Ok(Compiled { ok: true, stderr: String::new() }))
         }
-        fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, _cancel: Cancel) -> io::Result<Ran> {
+        fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, args: &[String], _cancel: Cancel) -> io::Result<Ran> {
             self.calls.lock().unwrap().push(format!("run {} in {}", exe.display(), cwd.display()));
             *self.stdin.lock().unwrap() = stdin.map(str::to_string);
+            *self.args.lock().unwrap() = args.to_vec();
             self.run.lock().unwrap().take().unwrap_or(Ok(Ran::default()))
         }
     }

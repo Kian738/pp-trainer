@@ -59,8 +59,8 @@ fn an_old_compiler_gets_a_hint_above_the_raw_errors() {
         fn label(&self) -> Option<String> {
             Some("gcc 13".into())
         }
-        fn run(&self, e: &Path, c: &Path, i: Option<&str>, x: Cancel) -> io::Result<Ran> {
-            self.0.run(e, c, i, x)
+        fn run(&self, e: &Path, c: &Path, i: Option<&str>, a: &[String], x: Cancel) -> io::Result<Ran> {
+            self.0.run(e, c, i, a, x)
         }
     }
     let tc = Old(FakeToolchain::default());
@@ -183,8 +183,8 @@ fn a_run_waits_for_the_prebuild_of_the_same_file() {
             std::thread::sleep(Duration::from_millis(150));
             self.0.compile(src, helper, exe)
         }
-        fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, _cancel: Cancel) -> io::Result<Ran> {
-            self.0.run(exe, cwd, stdin, _cancel)
+        fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, args: &[String], _cancel: Cancel) -> io::Result<Ran> {
+            self.0.run(exe, cwd, stdin, args, _cancel)
         }
     }
     let (src, build) = site("wait", "int main(void){return 0;}");
@@ -261,7 +261,7 @@ impl Toolchain for Spinner {
         std::fs::write(exe, b"exe")?;
         Ok(Compiled { ok: true, stderr: String::new() })
     }
-    fn run(&self, _: &Path, _: &Path, _: Option<&str>, cancel: Cancel) -> io::Result<Ran> {
+    fn run(&self, _: &Path, _: &Path, _: Option<&str>, _: &[String], cancel: Cancel) -> io::Result<Ran> {
         let start = Instant::now();
         while !cancel() && start.elapsed() < TIMEOUT {
             std::thread::sleep(Duration::from_millis(5));
@@ -372,4 +372,32 @@ collect2: error: ld returned 1 exit status
         assert_eq!(out.explained.as_deref(), Some(want));
         assert!(out.raw_error.is_some(), "the raw text stays for the dim lines");
     }
+}
+
+#[test]
+fn the_arguments_reach_the_program() {
+    let tc = FakeToolchain::default();
+    let args = vec!["eins".to_string(), "zwei".to_string()];
+    execute_with_args(&tc, &src(), &build_dir("args"), None, &args, &|| false);
+    assert_eq!(*tc.args.lock().unwrap(), args);
+    execute(&tc, &src(), &build_dir("args"));
+    assert!(tc.args.lock().unwrap().is_empty(), "no arguments given: none");
+    execute_with_input(&tc, &src(), &build_dir("args"), Some("1\n"), &|| false);
+    assert!(tc.args.lock().unwrap().is_empty());
+}
+
+/// Real gcc (skipped without one): argv holds the program name and then the given arguments.
+#[test]
+fn a_real_program_sees_its_arguments() {
+    if !gcc_on_path() {
+        return;
+    }
+    let code = "#include <stdio.h>\nint main(int argc, char *argv[])\n{\n    printf(\"%d\", argc);\n    for (int i = 1; i < argc; i++) printf(\" [%s]\", argv[i]);\n    printf(\"\\n\");\n    return 0;\n}\n";
+    let (src, build) = site("argv-real", code);
+    let gcc = Gcc::new("gcc");
+    let args = vec!["eins".to_string(), "zwei drei".to_string()];
+    let with = execute_with_args(&gcc, &src, &build, None, &args, &|| false);
+    assert_eq!(with.run.unwrap().stdout, "3 [eins] [zwei drei]\n");
+    let without = execute(&gcc, &src, &build);
+    assert_eq!(without.run.unwrap().stdout, "1\n");
 }

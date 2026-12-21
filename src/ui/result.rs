@@ -91,7 +91,7 @@ pub fn lines(app: &App, r: &FileResult, file: &str, width: usize) -> (Vec<Line<'
 /// The output of a "what if" run (a dragged number): what the program printed or why it did not
 /// build, nothing about his prediction.
 pub fn variant_lines(app: &App, outcome: &Outcome, width: usize) -> (Vec<Line<'static>>, Vec<(usize, Action)>) {
-    let r = FileResult { outcome: outcome.clone(), prediction: String::new(), comparison: None, from_save: false, stdin: None };
+    let r = FileResult { outcome: outcome.clone(), prediction: String::new(), comparison: None, from_save: false, stdin: None, args: vec![] };
     let (mut out, mut acts) = (Vec::new(), Vec::new());
     body(&mut out, &mut acts, app, &r, false);
     let (mut wrapped, mut rows) = (Vec::new(), Vec::new());
@@ -154,6 +154,9 @@ fn body(lines: &mut Vec<Line<'static>>, acts: &mut Vec<(usize, Action)>, app: &A
         lines.extend(super::verdict::rows(app, r, &run.stdout, diff.as_ref(), script_same));
     }
     section(lines, words::OUTPUT, Some(exit_span(run)));
+    if !r.args.is_empty() {
+        lines.push(Line::from(Span::styled(command_line(&r.args), dim())));
+    }
     match r.stdin.as_deref() {
         // The input he gave, dim, above what the program printed.
         Some(given) => lines.push(Line::from(Span::styled(format!("Eingabe: {}", given.trim_end_matches('\n')), dim()))),
@@ -190,6 +193,20 @@ fn write_reference(lines: &mut Vec<Line<'static>>, reference: Option<&str>, stdo
             lines.extend(want.lines().enumerate().map(|(i, l)| marked(l, diff.and_then(|d| d.mark_from(i, Side::Reference)), want_mark(), false)));
         }
     }
+}
+
+/// The call as he would type it: `./p eins zwei` (an argument with a space is quoted).
+pub(crate) fn command_line(args: &[String]) -> String {
+    let mut s = String::from("./p");
+    for a in args {
+        s.push(' ');
+        if a.is_empty() || a.contains(char::is_whitespace) {
+            s.push_str(&format!("\"{a}\""));
+        } else {
+            s.push_str(a);
+        }
+    }
+    s
 }
 
 /// Above the output of a program that reads stdin: pp gives it none, so its values are junk.
@@ -391,6 +408,14 @@ fn script(lines: &mut Vec<Line<'static>>, c: Option<&Content>, file: &str, stdou
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_call_reads_like_the_terminal() {
+        let a = |v: &[&str]| super::command_line(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&["eins", "zwei"]), "./p eins zwei");
+        assert_eq!(a(&["a b", ""]), "./p \"a b\" \"\"");
+        assert_eq!(a(&[]), "./p");
+    }
+
     use super::*;
 
     fn text(lines: &[Line]) -> Vec<String> {

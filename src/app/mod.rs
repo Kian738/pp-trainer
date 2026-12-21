@@ -70,6 +70,8 @@ pub struct Job {
     pub path: PathBuf,
     /// What the program reads from its input (`None`: an empty one).
     pub stdin: Option<String>,
+    /// Program arguments (`./p a b`); empty: none.
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +100,8 @@ pub struct FileResult {
     pub from_save: bool,
     /// What the program was given as input (`None`: an empty one).
     pub stdin: Option<String>,
+    /// The arguments the program was started with.
+    pub args: Vec<String>,
 }
 
 /// A run that has not answered yet. The prediction is taken when the run starts, so what he
@@ -462,7 +466,7 @@ impl App {
     fn queue_prebuild(&mut self, example: usize, file: usize) {
         let Some(e) = self.examples.get(example) else { return };
         let Some(f) = e.files.get(file) else { return };
-        let job = Job { id: 0, example: e.name.clone(), file: f.clone(), path: self.src.path(&e.name, f), stdin: None };
+        let job = Job { id: 0, example: e.name.clone(), file: f.clone(), path: self.src.path(&e.name, f), stdin: None, args: vec![] };
         if !self.prebuilds.contains(&job) {
             self.prebuilds.push(job);
         }

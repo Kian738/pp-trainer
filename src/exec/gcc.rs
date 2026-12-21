@@ -74,10 +74,11 @@ impl Toolchain for Gcc {
         }
     }
 
-    fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, cancel: Cancel) -> io::Result<Ran> {
+    fn run(&self, exe: &Path, cwd: &Path, stdin: Option<&str>, args: &[String], cancel: Cancel) -> io::Result<Ran> {
         use wait_timeout::ChildExt;
         let start = Instant::now();
         let mut child = Command::new(exe)
+            .args(args)
             .current_dir(cwd)
             .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
