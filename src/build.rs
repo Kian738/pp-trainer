@@ -21,6 +21,9 @@ pub fn key(src: &[u8], flags: &[&str], path: &Path) -> u64 {
     path.hash(&mut h);
     // A change of the helper rebuilds every cached program.
     crate::exec::HELPER_SRC.hash(&mut h);
+    // So does the UTF-8 manifest: programs built before it get built again.
+    #[cfg(windows)]
+    crate::exec::utf8::MANIFEST.hash(&mut h);
     h.finish()
 }
 

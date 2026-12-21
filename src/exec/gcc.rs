@@ -1,6 +1,6 @@
 //! The real toolchain: compiler and program processes.
 
-use super::{compiler, Cancel, Compiled, Ran, Toolchain, COMPILE_TIMEOUT, GCC_FLAGS, TIMEOUT};
+use super::{compiler, utf8, Cancel, Compiled, Ran, Toolchain, COMPILE_TIMEOUT, GCC_FLAGS, TIMEOUT};
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
@@ -51,11 +51,14 @@ impl Toolchain for Gcc {
         if let Some(dir) = exe.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        // Windows + MinGW: a manifest makes argv UTF-8 (see `utf8`); any failure builds without it.
+        let manifest = utf8::windres_for(&self.cc).and_then(|w| utf8::manifest_object(&w, exe.parent().unwrap_or(Path::new("."))));
         let mut child = Command::new(&self.cc)
             .args(GCC_FLAGS)
             .arg("-fdiagnostics-color=never")
             .arg(src)
             .arg(helper)
+            .args(&manifest)
             .arg("-o")
             .arg(exe)
             .current_dir(src.parent().unwrap_or(Path::new(".")))
@@ -134,6 +137,6 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<(
 }
 
 fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+    utf8::decode(bytes).replace("\r\n", "\n")
 }
 

@@ -401,3 +401,23 @@ fn a_real_program_sees_its_arguments() {
     let without = execute(&gcc, &src, &build);
     assert_eq!(without.run.unwrap().stdout, "1\n");
 }
+
+/// Real gcc on Windows (skipped without one): an umlaut in argv arrives as UTF-8 (5 bytes
+/// for `fünf`) when the compiler is MinGW with `windres`; in every case pp reads it back as `fünf`.
+#[cfg(windows)]
+#[test]
+fn a_real_program_gets_utf8_argv_on_windows() {
+    if !gcc_on_path() {
+        return;
+    }
+    let code = "#include <stdio.h>\n#include <string.h>\nint main(int argc, char *argv[])\n{\n    if (argc > 1) printf(\"%s %d\\n\", argv[1], (int)strlen(argv[1]));\n    return 0;\n}\n";
+    let (src, build) = site("argv-utf8", code);
+    let gcc = Gcc::new("gcc");
+    let out = execute_with_args(&gcc, &src, &build, None, &["fünf".to_string()], &|| false);
+    let stdout = out.run.expect("ran").stdout;
+    if utf8::windres_for("gcc").is_some() {
+        assert_eq!(stdout, "fünf 5\n", "manifest embedded: argv is UTF-8");
+    } else {
+        assert!(stdout.starts_with("fünf "), "fallback decoder reads the ANSI bytes: {stdout:?}");
+    }
+}

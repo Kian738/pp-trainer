@@ -3,6 +3,7 @@
 use crate::build;
 pub mod compiler;
 mod gcc;
+pub mod utf8;
 #[cfg(test)]
 mod tests;
 pub use gcc::Gcc;
