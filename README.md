@@ -86,6 +86,13 @@ silent offline). A newer one is downloaded for this platform and put in place of
 `pp-import` when it sits next to pp; the next start says "Aktualisiert auf x.y.z" in the footer.
 On Windows the running exe is renamed to `pp.exe.old` and removed on the next start. Builds in
 a cargo `target` folder and `cargo install` copies are never touched. `PP_NO_UPDATE=1` turns it off.
+`pp --version` prints the version.
+
+Task texts from a link: in the setup, paste the link to a `content.zip` (the flat content folder,
+e.g. a secret gist's raw link). pp downloads it, unpacks it into the content folder (through a
+staging folder; entries with `..` are refused) and keeps the link in `state.json` only. In the
+same daily round it asks again with the ETag; new content says "Skript aktualisiert" at the next
+start. The screen and errors show the link's host only.
 
 ## Files
 
@@ -95,6 +102,7 @@ Nothing is written into the course repo. Everything lives in `%USERPROFILE%\.pp-
 - `state.json` — cards (seen, last result: done or open), the last example and course folder. Old files with `round` and `due` still load.
 - `build/` — the compiled programs.
 - `update.json` — the day of the last update check and a just-installed version to announce.
+- `content/.remote-etag` — the ETag of the downloaded `content.zip`.
 - `backup/<example>/<file>.<unix time>` (`-2`, `-3` … within one second) — the text of a write task before *von vorn* (Strg+R).
 - `session.json` — the session marker below.
 

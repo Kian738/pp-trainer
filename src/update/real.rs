@@ -132,9 +132,10 @@ fn executable(_: &Path) -> io::Result<()> {
 }
 
 /// At start: removes what an earlier update left, returns the footer line of an update that is
-/// now running ("Aktualisiert auf 0.2.3"), and starts the daily check in the background. Silent
-/// on every failure.
-pub fn at_start(home: &Path, exe: Option<&Path>) -> Option<String> {
+/// now running ("Aktualisiert auf 0.2.3"), and starts the daily checks in the background: the
+/// program's and, with `content` (his link and the content folder), the course content's.
+/// Silent on every failure.
+pub fn at_start(home: &Path, exe: Option<&Path>, content: Option<(String, std::path::PathBuf)>) -> Option<String> {
     let memo_path = home.join("update.json");
     let mut memo = Memo::load(&memo_path);
     let news = memo.take_news(VERSION);
@@ -147,6 +148,9 @@ pub fn at_start(home: &Path, exe: Option<&Path>) -> Option<String> {
         // Marked before asking: offline, pp asks again tomorrow, not at every start.
         memo.checked = Some(today);
         memo.save(&memo_path);
+        if let Some((url, dest)) = content {
+            crate::remote::check_in_background(url, dest);
+        }
     }
     let exe = exe?;
     if opted_out(std::env::var_os(OPT_OUT).as_deref()) || foreign(exe, &|p| p.exists()) {

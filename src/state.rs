@@ -32,6 +32,9 @@ pub struct State {
     pub inputs: std::collections::BTreeMap<String, String>,
     /// The setup screen was shown once; it comes back only without a course.
     pub setup_seen: bool,
+    /// The link to his course's `content.zip` (pasted in the setup), checked once a day. It is a
+    /// secret: it stays in this file and is never shown or logged.
+    pub content_link: Option<String>,
 }
 
 /// Where he was in one example.

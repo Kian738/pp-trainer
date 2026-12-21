@@ -2,6 +2,7 @@
 //! being dropped or typed with what it is, and the keys.
 
 use super::{ACCENT, bold, dim};
+use crate::remote;
 use crate::start::{Course, Kind, Script, Start, classify, path_of};
 use ratatui::Frame;
 use ratatui::style::{Color, Modifier, Style};
@@ -36,12 +37,13 @@ fn course_row(st: &Start) -> Line<'_> {
 fn script_row(st: &Start) -> Line<'_> {
     let name = "Skript";
     match &st.script {
-        Script::NoImporter => row("○", dim(), name, "PDF-Import fehlt: eigener Download auf der Release-Seite · üben geht auch ohne".into()),
-        Script::Missing => row("○", dim(), name, "Ordner mit den Skript-PDFs hineinziehen (optional)".into()),
+        Script::NoImporter => row("○", dim(), name, "Link zum Skript einfügen, oder ohne Skript üben".into()),
+        Script::Missing => row("○", dim(), name, "Ordner mit den Skript-PDFs hineinziehen oder Link einfügen (optional)".into()),
         Script::Present => row("✓", green(), name, "vorhanden".into()),
         Script::Importing => row("…", Style::default().fg(ACCENT), name, "wird aus den PDFs gebaut, etwa 2 min …".into()),
+        Script::Fetching => row("…", Style::default().fg(ACCENT), name, format!("lädt von {} …", st.link.as_deref().map_or("Link", remote::host))),
         Script::Done(line) => row("✓", green(), name, line.clone()),
-        Script::Failed(msg) => row("✗", red(), name, format!("{msg} · PDF-Ordner nochmal hineinziehen")),
+        Script::Failed(msg) => row("✗", red(), name, format!("{msg} · Ordner oder Link nochmal")),
     }
 }
 
@@ -49,6 +51,12 @@ fn script_row(st: &Start) -> Line<'_> {
 fn typed_line(st: &Start) -> Option<Line<'_>> {
     if st.typed.is_empty() {
         return None;
+    }
+    if remote::is_link(&st.typed) {
+        // The link is a secret: the screen shows its host only (screen sharing, a photo).
+        let shown = format!("{} …", remote::host(&remote::clean(&st.typed)));
+        let what = Span::styled("  Link · Enter lädt", green());
+        return Some(Line::from(vec![Span::styled("  › ", Style::default().fg(ACCENT)), Span::raw(shown), what]));
     }
     let what = match classify(&path_of(&st.typed)) {
         Kind::Course => Span::styled("  Kursordner · Enter", green()),
@@ -172,6 +180,18 @@ mod tests {
     #[test]
     fn without_the_importer_the_script_row_uses_no_internal_name() {
         let s = text(&Start::new(PathBuf::from("/d"), None, Script::NoImporter));
-        assert!(s.contains("PDF-Import fehlt") && !s.contains("pp-import"), "{s}");
+        assert!(s.contains("Link zum Skript einfügen") && !s.contains("pp-import"), "{s}");
+    }
+
+    #[test]
+    fn a_link_shows_only_its_host() {
+        let mut st = Start::new(PathBuf::from("/d"), None, Script::Missing);
+        st.typed = "https://gist.githubusercontent.com/k/secret123/raw/content.zip".into();
+        let s = text(&st);
+        assert!(s.contains("gist.githubusercontent.com …") && s.contains("Link · Enter lädt"), "{s}");
+        st.dropped(&st.typed.clone());
+        let s = text(&st);
+        assert!(s.contains("lädt von gist.githubusercontent.com"), "{s}");
+        assert!(!s.contains("secret123"), "{s}");
     }
 }

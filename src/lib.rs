@@ -27,6 +27,7 @@ pub mod order;
 pub mod recolor;
 pub mod present;
 pub mod reader;
+pub mod remote;
 pub mod restore;
 pub mod scroll_region;
 pub mod schedule;

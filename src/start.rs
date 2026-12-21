@@ -1,7 +1,8 @@
 //! The setup screen at first start: two rows, each with its status.
 //!
 //! - Kursordner: Enter clones the course into the default folder, or he drops his own folder.
-//! - Skript: he drops the folder with the script PDFs; `pp-import` turns them into the script.
+//! - Skript: he drops the folder with the script PDFs; `pp-import` turns them into the script,
+//!   or he pastes the link to a `content.zip` (see `remote`), which is downloaded and unpacked.
 //!
 //! A folder dropped onto Windows Terminal arrives as typed characters in one burst (crossterm on
 //! Windows reports no paste events), so a burst that names a folder is taken on its own; a path
@@ -11,6 +12,7 @@ use crate::app::Key;
 use crate::catalog::FsSource;
 use crate::course;
 use crate::keys;
+use crate::remote;
 use crate::ui;
 use ratatui::crossterm::event::{self, Event};
 use std::io;
@@ -42,6 +44,8 @@ pub enum Script {
     Missing,
     Present,
     Importing,
+    /// The content zip behind a pasted link is downloading.
+    Fetching,
     /// The importer's last line.
     Done(String),
     Failed(String),
@@ -69,6 +73,8 @@ pub struct Start {
     pub typed: String,
     /// Says why the last dropped folder was not taken.
     pub note: Option<String>,
+    /// The pasted content link: being downloaded, or downloaded (then pp keeps it).
+    pub link: Option<String>,
     burst: bool,
     last: Option<Instant>,
 }
@@ -80,6 +86,8 @@ pub enum Step {
     Quit,
     Clone,
     Import(PathBuf),
+    /// Download the content zip behind this link.
+    Fetch(String),
     Open(PathBuf),
 }
 
@@ -170,11 +178,11 @@ impl Start {
     /// `course`: the folder pp found, if any. `script`: what the content folder has.
     pub fn new(dir: PathBuf, course: Option<PathBuf>, script: Script) -> Self {
         let course = course.map_or(Course::Missing, Course::Ready);
-        Start { dir, course, script, typed: String::new(), note: None, burst: false, last: None }
+        Start { dir, course, script, typed: String::new(), note: None, link: None, burst: false, last: None }
     }
 
     fn busy(&self) -> bool {
-        self.course == Course::Cloning || self.script == Script::Importing
+        self.course == Course::Cloning || matches!(self.script, Script::Importing | Script::Fetching)
     }
 
     /// Both rows are as done as they get without him: the trainer can open by itself.
@@ -224,7 +232,7 @@ impl Start {
                     self.course = Course::Cloning;
                     Step::Clone
                 }
-                Course::Ready(dir) if self.script != Script::Importing => Step::Open(dir.clone()),
+                Course::Ready(dir) if !matches!(self.script, Script::Importing | Script::Fetching) => Step::Open(dir.clone()),
                 _ => Step::Stay,
             },
             _ => Step::Stay,
@@ -234,18 +242,28 @@ impl Start {
     /// Time passed: a drop that has gone quiet is taken.
     pub fn tick(&mut self, now: Instant) -> Step {
         let quiet = self.last.is_some_and(|t| now.duration_since(t) >= SETTLE);
-        if !(self.burst && quiet && self.typed.chars().count() >= BURST_MIN) || classify(&path_of(&self.typed)) == Kind::NoDir {
+        let whole = remote::is_link(&self.typed) || classify(&path_of(&self.typed)) != Kind::NoDir;
+        if !(self.burst && quiet && self.typed.chars().count() >= BURST_MIN) || !whole {
             return Step::Stay;
         }
         let text = std::mem::take(&mut self.typed);
         self.dropped(&text)
     }
 
-    /// A folder arrived (dropped, pasted or typed and confirmed).
+    /// A folder or a link arrived (dropped, pasted or typed and confirmed).
     pub fn dropped(&mut self, text: &str) -> Step {
         self.burst = false;
         // What he typed before is replaced, or the next Enter would take the stale text.
         self.typed.clear();
+        if remote::is_link(text) {
+            if matches!(self.script, Script::Importing | Script::Fetching) {
+                return Step::Stay;
+            }
+            let url = remote::clean(text);
+            self.script = Script::Fetching;
+            self.link = Some(url.clone());
+            return Step::Fetch(url);
+        }
         let p = path_of(text);
         match classify(&p) {
             Kind::Course if self.course == Course::Cloning => {
@@ -286,6 +304,20 @@ impl Start {
         self.complete()
     }
 
+    /// The download finished: `Some(tasks)` new task texts, `None` unchanged since last time.
+    pub fn fetched(&mut self, result: Result<Option<usize>, String>) -> Option<PathBuf> {
+        let host = self.link.as_deref().map_or("Link", remote::host).to_string();
+        self.script = match result {
+            Ok(Some(tasks)) => Script::Done(format!("{tasks} Aufgabentexte von {host} geladen")),
+            Ok(None) => Script::Done(format!("aktuell ({host})")),
+            Err(msg) => {
+                self.link = None;
+                Script::Failed(msg)
+            }
+        };
+        self.complete()
+    }
+
     /// The import finished. `Some(dir)` when the trainer can open.
     pub fn imported(&mut self, result: Result<String, String>) -> Option<PathBuf> {
         self.script = match result {
@@ -299,12 +331,22 @@ impl Start {
 /// The importer and where it writes; `None` without one.
 pub type Importer = Option<(PathBuf, PathBuf)>;
 
-/// Shows the setup until the trainer can open (its course folder is returned) or he quits.
-pub fn setup_screen(st: Start, importer: Importer) -> io::Result<Option<PathBuf>> {
+/// What the setup ended with: the course folder (`None`: he quit) and the content link that
+/// worked, which pp keeps for the daily check.
+#[derive(Debug, Default)]
+pub struct Chosen {
+    pub root: Option<PathBuf>,
+    pub link: Option<String>,
+}
+
+/// Shows the setup until the trainer can open or he quits. `content`: the folder a downloaded
+/// content zip goes to.
+pub fn setup_screen(st: Start, importer: Importer, content: Option<PathBuf>) -> io::Result<Chosen> {
     let mut term = init();
-    let result = screen_loop(&mut term, st, importer);
+    let mut link = None;
+    let result = screen_loop(&mut term, st, importer, content, &mut link);
     restore();
-    result
+    Ok(Chosen { root: result?, link })
 }
 
 /// The screen, with bracketed paste: a folder dropped onto a Mac or Linux terminal arrives as one
@@ -349,15 +391,27 @@ Kurs klonen nach {}", dir.display());
 
 enum Done {
     Imported(Result<String, String>),
+    Fetched(Result<Option<usize>, String>),
 }
 
-fn screen_loop(term: &mut ratatui::DefaultTerminal, mut st: Start, importer: Importer) -> io::Result<Option<PathBuf>> {
+fn screen_loop(
+    term: &mut ratatui::DefaultTerminal,
+    mut st: Start,
+    importer: Importer,
+    content: Option<PathBuf>,
+    link: &mut Option<String>,
+) -> io::Result<Option<PathBuf>> {
     let (tx, rx) = mpsc::channel::<Done>();
     loop {
         term.draw(|f| ui::start::draw(f, &st))?;
         if let Ok(done) = rx.try_recv() {
-            let Done::Imported(r) = done;
-            let open = st.imported(r);
+            let open = match done {
+                Done::Imported(r) => st.imported(r),
+                Done::Fetched(r) => st.fetched(r),
+            };
+            if matches!(st.script, Script::Done(_)) && st.link.is_some() {
+                link.clone_from(&st.link);
+            }
             if open.is_some() {
                 return Ok(open);
             }
@@ -389,6 +443,17 @@ fn screen_loop(term: &mut ratatui::DefaultTerminal, mut st: Start, importer: Imp
                 let tx = tx.clone();
                 std::thread::spawn(move || {
                     let _ = tx.send(Done::Imported(crate::import::run(&exe, &out, Some(&pdfs))));
+                });
+            }
+            Step::Fetch(url) => {
+                let tx = tx.clone();
+                let dest = content.clone();
+                std::thread::spawn(move || {
+                    let r = match dest {
+                        Some(dest) => remote::refresh(&remote::HttpLink::new(), &url, &dest),
+                        None => Err("Kein Ordner für die Aufgabentexte".into()),
+                    };
+                    let _ = tx.send(Done::Fetched(r));
                 });
             }
         }

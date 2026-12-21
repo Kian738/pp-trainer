@@ -209,3 +209,35 @@ fn a_non_empty_clone_target_is_named_not_blamed_on_the_login() {
     assert!(msg.starts_with("Ordner nicht leer"), "{msg}");
     assert!(!msg.contains("Anmeldung"));
 }
+
+const LINK: &str = "https://gist.githubusercontent.com/k/abc/raw/content.zip";
+
+#[test]
+fn a_pasted_link_downloads_even_without_the_importer() {
+    let course = course_dir("link-course");
+    let mut st = Start::new(PathBuf::from("/default"), Some(course.clone()), Script::NoImporter);
+    assert_eq!(st.dropped(&format!(" \"{LINK}\" ")), Step::Fetch(LINK.into()));
+    assert_eq!(st.script, Script::Fetching);
+    assert_eq!(st.dropped(LINK), Step::Stay, "one download at a time");
+    assert_eq!(st.on_key(Key::Quit, Instant::now()), Step::Stay, "Ctrl+C waits for the download");
+    assert_eq!(st.fetched(Ok(Some(57))), Some(course));
+    assert_eq!(st.script, Script::Done("57 Aufgabentexte von gist.githubusercontent.com geladen".into()));
+    assert_eq!(st.link.as_deref(), Some(LINK), "kept for the daily check");
+}
+
+#[test]
+fn a_failed_link_is_forgotten_and_can_be_pasted_again() {
+    let mut st = Start::new(PathBuf::from("/default"), None, Script::Missing);
+    assert_eq!(st.dropped(LINK), Step::Fetch(LINK.into()));
+    assert_eq!(st.fetched(Err("gist.githubusercontent.com: nicht gefunden (404), Link prüfen".into())), None);
+    assert!(matches!(st.script, Script::Failed(_)));
+    assert_eq!(st.link, None);
+    assert_eq!(st.dropped(LINK), Step::Fetch(LINK.into()));
+}
+
+#[test]
+fn a_link_pasted_as_keystrokes_is_taken_after_the_burst() {
+    let mut st = Start::new(PathBuf::from("/default"), None, Script::Missing);
+    let t = burst(&mut st, LINK, Instant::now());
+    assert_eq!(st.tick(t + SETTLE), Step::Fetch(LINK.into()));
+}

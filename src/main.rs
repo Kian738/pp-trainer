@@ -39,9 +39,14 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let arg = std::env::args().nth(1);
+    if matches!(arg.as_deref(), Some("-V" | "--version")) {
+        println!("pp {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if matches!(arg.as_deref(), Some("-h" | "--help")) {
         println!("pp [Kursordner]   Ordner mit den Beispielen (04.05a_…). Ohne Angabe: aktueller Ordner oder der letzte.");
         println!("PP_CC=<gcc>       anderer Compiler   PP_CONTENT=<Ordner>  Aufgabentexte   PP_NO_MOUSE=1  Maus aus");
+        println!("pp --version      Version ausgeben");
         println!("PP_NO_UPDATE=1    keine automatischen Updates (sonst einmal am Tag, im Hintergrund)");
         return Ok(());
     }
@@ -55,11 +60,14 @@ fn run() -> Result<(), String> {
     // A content.zip next to pp (or here) fills the content folder before anything reads it.
     let exe = std::env::current_exe().ok();
     // The daily update check starts in the background; an update put in place last time is told once.
-    let updated = pp::update::real::at_start(&home, exe.as_deref());
+    let mut saved = store.load();
+    // The content link checks in the same daily round; what it brought is told once at the next start.
+    let content = saved.content_link.clone().zip(import_to.clone());
+    let updated = pp::update::real::at_start(&home, exe.as_deref(), content);
+    let refreshed = import_to.as_deref().and_then(pp::remote::take_news);
     let bundled = import_to.as_deref().and_then(|dest| Some(pp::bundle::install(&pp::bundle::find(exe.as_deref(), &cwd)?, dest)));
     let setup_importer = importer.clone().zip(import_to.clone());
     let has_script = pp::content::ContentSource::script(&FsContent { dirs: dirs.clone() }).is_some();
-    let mut saved = store.load();
     let found = cli::find_root(arg.as_deref(), &cwd, saved.root.clone(), Some(course::default_dir()));
     // The setup: without a course (and no argument), or once when the script can still be built.
     let script = match (&setup_importer, has_script) {
@@ -68,15 +76,18 @@ fn run() -> Result<(), String> {
         (Some(_), false) => start::Script::Missing,
     };
     let show = match &found {
-        Ok(_) => !has_script && setup_importer.is_some() && !saved.setup_seen,
+        Ok(_) => !has_script && import_to.is_some() && !saved.setup_seen,
         Err(_) => arg.is_none(),
     };
     let root = if show {
         let st = start::Start::new(course::default_dir(), found.ok(), script);
-        let chosen = start::setup_screen(st, setup_importer).map_err(|e| e.to_string())?;
+        let chosen = start::setup_screen(st, setup_importer, import_to.clone()).map_err(|e| e.to_string())?;
         saved.setup_seen = true;
+        if chosen.link.is_some() {
+            saved.content_link = chosen.link;
+        }
         let _ = store.save(&saved);
-        match chosen {
+        match chosen.root {
             Some(root) => root,
             None => return Ok(()),
         }
@@ -99,6 +110,9 @@ fn run() -> Result<(), String> {
         Some(Ok(pp::bundle::Outcome::Installed { tasks, .. })) => app.notify(format!("✓ {tasks} Aufgabentexte aus {} übernommen", pp::bundle::NAME), 6),
         Some(Err(e)) => app.notify(format!("✗ {e}"), 10),
         _ => {}
+    }
+    if let Some(news) = refreshed {
+        app.notify(format!("✓ {news}"), 6);
     }
     if let Some(news) = updated {
         app.notify(format!("✓ {news}"), 8);
