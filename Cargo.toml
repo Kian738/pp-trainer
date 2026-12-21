@@ -1,6 +1,6 @@
 [package]
 name = "pp-trainer"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2024"
 description = "Predict-then-run terminal trainer for the Programmierpraktikum C examples"
 
